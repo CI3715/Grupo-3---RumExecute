@@ -1,3 +1,5 @@
+use chrono::{DateTime, Utc};
+
 use crate::dominio::evento::EventoLibro; // Importa el tipo EventoLibro del módulo dominio
 use crate::aplicacion::dto::{
     RegistrarUsuarioEntrada,
@@ -37,7 +39,7 @@ pub trait RepositorioLibro {
 }
 
 pub trait Reloj {
-    fn ahora(&self) -> String; // Devuelve un string con la fecha y hora actual (revisar que tipo le pone Jean)
+    fn ahora(&self) -> DateTime<Utc>;
 }
 
 pub trait GeneradorId {
