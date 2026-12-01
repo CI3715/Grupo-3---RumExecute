@@ -26,8 +26,7 @@ pub(crate) fn validar_documento(
         ));
     }
 
-    if chrono::DateTime::parse_from_rfc3339(&documento.fecha_exportacion).is_err()
-        || documento.cantidad_eventos != documento.eventos.len()
+    if documento.cantidad_eventos != documento.eventos.len()
     {
         return Err(ErrorFormatoLibro::ArchivoMalformado);
     }
