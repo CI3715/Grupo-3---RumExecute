@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use rust_decimal::Decimal;
+use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::aplicacion::puertos::sincronizacion::{
     DocumentoLibro, ErrorFormatoLibro, VERSION_FORMATO_LIBRO,
@@ -174,8 +175,8 @@ fn validar_evento(
             datos.tipo,
             datos.monto,
             datos.categoria.as_ref(),
-            &datos.fecha,
-            momento_registro,
+            datos.fecha,
+            *momento_registro,
             cuentas,
             monedas,
             categorias,
@@ -184,7 +185,7 @@ fn validar_evento(
             momento_registro,
             datos,
             ..
-        } => validar_movimiento_corregido(datos, momento_registro, eventos_contexto, monedas, cuentas)?,
+        } => validar_movimiento_corregido(datos, *momento_registro, eventos_contexto, monedas, cuentas)?,
         EventoLibro::TasaRegistrada {
             momento_registro,
             datos,
@@ -200,9 +201,9 @@ fn validar_evento(
                 datos.par_monedas.origen,
                 datos.par_monedas.destino,
                 datos.valor,
-                &datos.fecha,
+                datos.fecha,
                 &datos.fuente,
-                momento_registro,
+                *momento_registro,
             )
             .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)?;
         }
@@ -219,7 +220,7 @@ fn validar_evento(
             monedas
                 .decimales(&datos.par_monedas.destino)
                 .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)?;
-            validar_fecha_no_futura(&datos.fecha, momento_registro)
+            validar_fecha_no_futura(datos.fecha, *momento_registro)
                 .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)?;
             if datos.fuente.trim().is_empty()
                 || matches!(&datos.id_tasa, Some(id) if id.trim().is_empty())
@@ -246,7 +247,7 @@ fn validar_evento(
             momento_registro,
             datos,
             ..
-        } => validar_gasto_de_grupo(id, datos, momento_registro, monedas, cuentas)?,
+        } => validar_gasto_de_grupo(id, datos, *momento_registro, monedas, cuentas)?,
     }
 
     Ok(())
@@ -259,8 +260,8 @@ fn validar_movimiento_registrado(
     tipo: TipoMovimiento,
     monto: Monto,
     categoria: Option<&Categoria>,
-    fecha: &str,
-    momento_registro: &str,
+    fecha: NaiveDate,
+    momento_registro: DateTime<Utc>,
     cuentas: &HashMap<String, Cuenta>,
     monedas: &CatalogoMonedas,
     categorias: &[Categoria],
@@ -300,7 +301,7 @@ fn validar_movimiento_registrado(
 
 fn validar_movimiento_corregido(
     datos: &crate::dominio::evento::DatosMovimientoCorregido,
-    momento_registro: &str,
+    momento_registro: DateTime<Utc>,
     eventos_contexto: &[EventoLibro],
     monedas: &CatalogoMonedas,
     cuentas: &HashMap<String, Cuenta>,
@@ -352,14 +353,14 @@ fn validar_movimiento_corregido(
         return Err(ErrorFormatoLibro::ArchivoMalformado);
     }
 
-    validar_fecha_no_futura(&datos.fecha, momento_registro)
+    validar_fecha_no_futura(datos.fecha, momento_registro)
         .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)
 }
 
 fn validar_gasto_de_grupo(
     id_evento: &str,
     datos: &crate::dominio::evento::DatosGastoDeGrupoAplicado,
-    momento_registro: &str,
+    momento_registro: DateTime<Utc>,
     monedas: &CatalogoMonedas,
     cuentas: &HashMap<String, Cuenta>,
 ) -> Result<(), ErrorFormatoLibro> {
@@ -385,8 +386,11 @@ fn validar_gasto_de_grupo(
     {
         return Err(ErrorFormatoLibro::ArchivoMalformado);
     }
-    validar_fecha_no_futura(&datos.fecha, momento_registro)
-        .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)
+    if datos.fecha > momento_registro {
+        return Err(ErrorFormatoLibro::ArchivoMalformado);
+    }
+
+    Ok(())
 }
 
 fn obtener_cuenta<'a>(
