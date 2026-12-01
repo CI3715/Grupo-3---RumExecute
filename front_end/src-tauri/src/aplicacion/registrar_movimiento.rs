@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{NaiveDate};
 
 use crate::aplicacion::puertos::{ErrorRepositorio, GeneradorId, Reloj, RepositorioLibro};
 use crate::dominio::categoria::{catalogo_categorias, Categoria};
@@ -175,7 +175,7 @@ mod tests {
     use crate::dominio::movimiento::TipoMovimiento;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use rust_decimal::Decimal;
-    use chrono::TimeZone;
+    use chrono::{TimeZone, DateTime, Utc};
 
     struct RelojFijo;
     impl Reloj for RelojFijo {
