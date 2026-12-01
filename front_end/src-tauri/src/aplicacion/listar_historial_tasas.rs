@@ -67,7 +67,7 @@ pub fn listar_historial_tasas(
             origen: tasa.tasa.par.origen.to_string(),
             destino: tasa.tasa.par.destino.to_string(),
             valor: tasa.tasa.valor.normalize().to_string(),
-            fecha_vigencia: tasa.tasa.fecha,
+            fecha_vigencia: tasa.tasa.fecha.to_string(),
             fuente: tasa.tasa.fuente,
             eliminada: tasa.eliminada,
         })
