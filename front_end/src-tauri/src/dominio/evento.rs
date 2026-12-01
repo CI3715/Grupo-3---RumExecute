@@ -201,7 +201,7 @@ pub struct InformeSincronizacion {
     pub enviados: usize,
     pub recibidos: usize,
     pub rechazados: Vec<EventoRechazado>,
-    pub fecha_ultima_sincronizacion: String,
+    pub fecha_ultima_sincronizacion: DateTime<Utc>,
 }
 
 impl EventoLibro {
