@@ -1,4 +1,5 @@
 use rust_decimal::Decimal;
+use chrono::{DateTime, Utc, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use super::categoria::{Categoria, TipoCategoria};
@@ -28,7 +29,7 @@ pub struct DatosMovimientoRegistrado {
     pub tipo: TipoMovimiento,
     pub monto: Monto,
     pub categoria: Option<Categoria>,
-    pub fecha: String,
+    pub fecha: NaiveDate,
     pub descripcion: String,
 }
 
@@ -41,7 +42,7 @@ pub struct DatosMovimientoCorregido {
     pub monto_ajuste: Monto,
     pub monto_original: Monto,
     pub monto_nuevo: Monto,
-    pub fecha: String,
+    pub fecha: NaiveDate,
     pub descripcion: String,
 }
 
@@ -58,7 +59,7 @@ pub struct DatosCategoriaCreada {
 pub struct DatosTasaRegistrada {
     pub par_monedas: ParMonedas,
     pub valor: Decimal,
-    pub fecha: String,
+    pub fecha: NaiveDate,
     pub fuente: String,
 }
 
@@ -66,7 +67,7 @@ pub struct DatosTasaRegistrada {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatosTasaEliminada {
     pub par_monedas: ParMonedas,
-    pub fecha: String,
+    pub fecha: NaiveDate,
     pub fuente: String,
     #[serde(default)]
     pub id_tasa: Option<String>,
@@ -89,7 +90,7 @@ pub struct DatosGastoDeGrupoAplicado {
     pub gasto_id: String,
     pub concepto: String,
     pub monto: Monto,
-    pub fecha: String,
+    pub fecha: DateTime<Utc>,
 }
 
 /// Datos específicos asociados a la creación de una moneda personalizada.
@@ -116,63 +117,63 @@ pub enum EventoLibro {
     CuentaCreada {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosCuentaCreada,
     },
     MovimientoRegistrado {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosMovimientoRegistrado,
     },
     MovimientoCorregido {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosMovimientoCorregido,
     },
     CategoriaCreada {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosCategoriaCreada,
     },
     TasaRegistrada {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosTasaRegistrada,
     },
     TasaEliminada {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosTasaEliminada,
     },
     MonedaBaseCambiada {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosMonedaBaseCambiada,
     },
     MonedaCreada {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosMonedaCreada,
     },
     GastoDeGrupoAplicado {
         id: String,
         tipo: String,
-        momento_registro: String,
+        momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosGastoDeGrupoAplicado,
     },
@@ -207,7 +208,7 @@ impl EventoLibro {
     /// Constructor para un evento de creación de cuenta inmutable.
     pub fn nuevo_cuenta_creada(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosCuentaCreada,
     ) -> Self {
@@ -223,7 +224,7 @@ impl EventoLibro {
     /// Constructor para un evento de registro de movimiento (Gasto o Ingreso) inmutable.
     pub fn nuevo_movimiento_registrado(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosMovimientoRegistrado,
     ) -> Self {
@@ -239,7 +240,7 @@ impl EventoLibro {
     /// Constructor para un evento de corrección de movimiento mediante Ajuste (INV-04).
     pub fn nuevo_movimiento_corregido(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosMovimientoCorregido,
     ) -> Self {
@@ -255,7 +256,7 @@ impl EventoLibro {
     /// Constructor para un evento de creación de categoría inmutable (RF-LIB-07).
     pub fn nuevo_categoria_creada(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosCategoriaCreada,
     ) -> Self {
@@ -271,7 +272,7 @@ impl EventoLibro {
     /// Constructor para un evento de registro de tasa nueva
     pub fn nuevo_tasa_registrada(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosTasaRegistrada,
     ) -> Self {
@@ -287,7 +288,7 @@ impl EventoLibro {
     /// Constructor para un evento de eliminación de tasa nueva
     pub fn nuevo_tasa_eliminada(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosTasaEliminada,
     ) -> Self {
@@ -303,7 +304,7 @@ impl EventoLibro {
     /// Constructor para un evento de cambio de moneda base
     pub fn nuevo_moneda_base_cambiada(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosMonedaBaseCambiada,
     ) -> Self {
@@ -319,7 +320,7 @@ impl EventoLibro {
     /// Constructor para un evento de creación de moneda
     pub fn nuevo_moneda_creada(
         id: impl Into<String>,
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosMonedaCreada,
     ) -> Self {
@@ -334,7 +335,7 @@ impl EventoLibro {
 
     /// Constructor para un evento inmutable de parte de gasto de grupo aplicada (RF-COM-10, INV-13, INV-15).
     pub fn nuevo_gasto_de_grupo_aplicado(
-        momento_registro: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
         dispositivo_origen: impl Into<String>,
         datos: DatosGastoDeGrupoAplicado,
     ) -> Result<Self, ErrorDominio> {
@@ -392,7 +393,7 @@ impl EventoLibro {
     }
 
     /// Retorna el momento de registro (ISO 8601).
-    pub fn momento_registro(&self) -> &str {
+    pub fn momento_registro(&self) -> &DateTime<Utc> {
         match self {
             EventoLibro::CuentaCreada {
                 momento_registro, ..
@@ -472,31 +473,18 @@ impl EventoLibro {
         }
     }
 
-
-    fn parsear_instante_utc(valor: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-        chrono::DateTime::parse_from_rfc3339(valor.trim())
-            .ok()
-            .map(|dt| dt.with_timezone(&chrono::Utc))
-    }
+    // Función inútil porque por fin convertimos fechas de str a DateTime!!!!!!!!!!
+    //fn parsear_instante_utc(valor: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    //    chrono::DateTime::parse_from_rfc3339(valor.trim())
+    //        .ok()
+    //        .map(|dt| dt.with_timezone(&chrono::Utc))
+    //}
 
     /// Valida los metadatos obligatorios de integridad del evento.
     pub fn validar(&self) -> Result<(), ErrorDominio> {
         if self.id().trim().is_empty() {
             return Err(ErrorDominio::evento_invalido(
                 "El id del evento no puede estar vacío.",
-            ));
-        }
-
-        let momento = self.momento_registro();
-        if momento.trim().is_empty() {
-            return Err(ErrorDominio::evento_invalido(
-                "El momento de registro del evento no puede estar vacío.",
-            ));
-        }
-
-        if !momento.ends_with('Z') || chrono::DateTime::parse_from_rfc3339(momento).is_err() {
-            return Err(ErrorDominio::evento_invalido(
-                "El momento de registro del evento debe estar en formato RFC 3339 en UTC terminado en 'Z'.",
             ));
         }
 
@@ -509,20 +497,10 @@ impl EventoLibro {
     /// Compara dos eventos según un orden total determinista:
     /// instante UTC parseado, `dispositivo_origen`, `id` y representación textual de respaldo.
     pub fn comparar_determinista(&self, otro: &Self) -> std::cmp::Ordering {
-        let ord_instante = match (
-            Self::parsear_instante_utc(self.momento_registro()),
-            Self::parsear_instante_utc(otro.momento_registro()),
-        ) {
-            (Some(a), Some(b)) => a.cmp(&b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => self.momento_registro().cmp(otro.momento_registro()),
-        };
-
-        ord_instante
+        self.momento_registro()
+            .cmp(&otro.momento_registro())
             .then_with(|| self.dispositivo_origen().cmp(otro.dispositivo_origen()))
             .then_with(|| self.id().cmp(otro.id()))
-            .then_with(|| self.momento_registro().cmp(otro.momento_registro()))
     }
 
     /// Ordena un slice mutable de eventos en sitio siguiendo el orden determinista:
@@ -644,6 +622,22 @@ impl EventoLibro {
 mod tests {
     use super::*;
     use rust_decimal::Decimal;
+    use chrono::TimeZone;
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo).single().unwrap()
+    }
 
     #[test]
     fn test_creacion_evento_cuenta_creada() {
@@ -659,14 +653,14 @@ mod tests {
 
         let evento = EventoLibro::nuevo_cuenta_creada(
             "evt-001",
-            "2026-10-14T20:00:00Z",
+            instante(2026, 10, 14, 20, 0 ,0),
             "disp-local-pc",
             datos.clone(),
         );
 
         assert_eq!(evento.id(), "evt-001");
         assert_eq!(evento.tipo(), "cuenta_creada");
-        assert_eq!(evento.momento_registro(), "2026-10-14T20:00:00Z");
+        assert_eq!(evento.momento_registro(), &instante(2026, 10, 14, 20, 0 ,0));
         assert_eq!(evento.dispositivo_origen(), "disp-local-pc");
         assert_eq!(evento.id_cuenta(), Some("cta-123"));
 
@@ -685,13 +679,13 @@ mod tests {
             tipo: TipoMovimiento::Gasto,
             monto,
             categoria: None,
-            fecha: "2026-10-20".to_string(),
+            fecha: fecha(2026, 10, 20),
             descripcion: "Almuerzo".to_string(),
         };
 
         let evento = EventoLibro::nuevo_movimiento_registrado(
             "evt-002",
-            "2026-10-20T12:30:00Z",
+            instante(2026, 10, 20, 12, 30, 0),
             "disp-01",
             datos.clone(),
         );
@@ -719,13 +713,13 @@ mod tests {
             monto_ajuste,
             monto_original,
             monto_nuevo,
-            fecha: "2026-10-20".to_string(),
+            fecha: fecha(2026, 10, 20),
             descripcion: "Corrección a 50".to_string(),
         };
 
         let evento = EventoLibro::nuevo_movimiento_corregido(
             "evt-003",
-            "2026-10-20T13:00:00Z",
+            instante(2026, 10, 20, 13, 0, 0),
             "disp-01",
             datos.clone(),
         );
@@ -750,7 +744,7 @@ mod tests {
 
         let evento = EventoLibro::nuevo_categoria_creada(
             "evt-cat-01",
-            "2026-10-24T12:00:00Z",
+            instante(2026, 10, 24, 12, 0, 0),
             "disp-local",
             datos.clone(),
         );
@@ -777,7 +771,7 @@ mod tests {
         };
 
         let evento =
-            EventoLibro::nuevo_cuenta_creada("evt-999", "2026-10-14T21:00:00Z", "disp-01", datos);
+            EventoLibro::nuevo_cuenta_creada("evt-999", instante(2026, 10, 24, 21, 0, 0), "disp-01", datos);
 
         let json = serde_json::to_string(&evento).expect("Debe serializar a JSON");
         assert!(json.contains("\"id\":\"evt-999\""));
@@ -804,11 +798,11 @@ mod tests {
             gasto_id: "gasto-1".into(),
             concepto: "Hotel".into(),
             monto,
-            fecha: "2026-11-22T12:00:00Z".into(),
+            fecha: instante(2026, 11, 22, 12, 0, 0),
         };
 
         let evento = EventoLibro::nuevo_gasto_de_grupo_aplicado(
-            "2026-11-22T13:00:00Z",
+            instante(2026, 11, 22, 13, 0, 0),
             "dispositivo-1",
             datos.clone(),
         ).unwrap();
@@ -836,7 +830,7 @@ mod tests {
     fn ordenar_determinista_respeta_tupla_momento_dispositivo_id() {
         let cat_a = EventoLibro::nuevo_categoria_creada(
             "evt-b",
-            "2026-10-14T10:00:00Z",
+            instante(2026, 10, 14, 10, 0, 0),
             "disp-2",
             DatosCategoriaCreada {
                 id_categoria: "c1".into(),
@@ -847,7 +841,7 @@ mod tests {
 
         let cat_b = EventoLibro::nuevo_categoria_creada(
             "evt-a",
-            "2026-10-14T10:00:00Z",
+            instante(2026, 10, 14, 10, 0, 0),
             "disp-2",
             DatosCategoriaCreada {
                 id_categoria: "c2".into(),
@@ -858,7 +852,7 @@ mod tests {
 
         let cat_c = EventoLibro::nuevo_categoria_creada(
             "evt-z",
-            "2026-10-14T10:00:00Z",
+            instante(2026, 10, 14, 10, 0, 0),
             "disp-1",
             DatosCategoriaCreada {
                 id_categoria: "c3".into(),
@@ -869,7 +863,7 @@ mod tests {
 
         let cat_d = EventoLibro::nuevo_categoria_creada(
             "evt-0",
-            "2026-10-14T09:59:59Z",
+            instante(2026, 10, 14, 9, 59, 59),
             "disp-9",
             DatosCategoriaCreada {
                 id_categoria: "c4".into(),
@@ -894,7 +888,7 @@ mod tests {
     fn fusionar_es_idempotente_conmutativo_y_asociativo() {
         let ev1 = EventoLibro::nuevo_categoria_creada(
             "evt-1",
-            "2026-10-14T10:00:00Z",
+            instante(2026, 10, 14, 10, 0, 0),
             "disp-a",
             DatosCategoriaCreada {
                 id_categoria: "c1".into(),
@@ -904,7 +898,7 @@ mod tests {
         );
         let ev2 = EventoLibro::nuevo_categoria_creada(
             "evt-2",
-            "2026-10-14T10:00:00Z",
+            instante(2026, 10, 14, 10, 0, 0),
             "disp-b",
             DatosCategoriaCreada {
                 id_categoria: "c2".into(),
@@ -914,7 +908,7 @@ mod tests {
         );
         let ev3 = EventoLibro::nuevo_categoria_creada(
             "evt-3",
-            "2026-10-14T10:05:00Z",
+            instante(2026, 10, 14, 10, 5, 0),
             "disp-a",
             DatosCategoriaCreada {
                 id_categoria: "c3".into(),
@@ -951,7 +945,7 @@ mod tests {
     fn fusionar_con_reporte_rechaza_conflicto_sin_detener_los_demas() {
         let ev_local = EventoLibro::nuevo_categoria_creada(
             "evt-1",
-            "2026-11-25T10:00:00Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-a",
             DatosCategoriaCreada {
                 id_categoria: "cat-1".to_string(),
@@ -961,7 +955,7 @@ mod tests {
         );
         let ev_conflicto = EventoLibro::nuevo_categoria_creada(
             "evt-1",
-            "2026-11-25T10:05:00Z",
+            instante(2026, 11, 25, 10, 5, 0),
             "disp-b",
             DatosCategoriaCreada {
                 id_categoria: "cat-1".to_string(),
@@ -971,7 +965,7 @@ mod tests {
         );
         let ev_valido = EventoLibro::nuevo_categoria_creada(
             "evt-2",
-            "2026-11-25T10:06:00Z",
+            instante(2026, 11, 25, 10, 6, 0),
             "disp-b",
             DatosCategoriaCreada {
                 id_categoria: "cat-2".to_string(),
@@ -1003,19 +997,19 @@ mod tests {
 
         let exacto = EventoLibro::nuevo_categoria_creada(
             "evt-1",
-            "2026-11-25T10:00:00Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-a",
             cat.clone(),
         );
         let con_decimales = EventoLibro::nuevo_categoria_creada(
             "evt-2",
-            "2026-11-25T10:00:00.042Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-a",
             cat.clone(),
         );
         let siguiente = EventoLibro::nuevo_categoria_creada(
             "evt-3",
-            "2026-11-25T10:00:01Z",
+            instante(2026, 11, 25, 10, 0, 1),
             "disp-a",
             cat,
         );
@@ -1034,7 +1028,7 @@ mod tests {
     fn fusionar_entrantes_conflictivos_da_mismo_resultado_en_cualquier_orden() {
         let ev_a = EventoLibro::nuevo_categoria_creada(
             "evt-conflicto",
-            "2026-11-25T10:00:00Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-a",
             DatosCategoriaCreada {
                 id_categoria: "cat-1".to_string(),
@@ -1044,7 +1038,7 @@ mod tests {
         );
         let ev_b = EventoLibro::nuevo_categoria_creada(
             "evt-conflicto",
-            "2026-11-25T10:00:00Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-a",
             DatosCategoriaCreada {
                 id_categoria: "cat-1".to_string(),
@@ -1065,7 +1059,7 @@ mod tests {
     fn fusionar_nunca_pierde_ni_modifica_eventos_locales_ante_rechazos() {
         let local_1 = EventoLibro::nuevo_categoria_creada(
             "evt-1",
-            "2026-11-25T10:00:00Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-local",
             DatosCategoriaCreada {
                 id_categoria: "cat-1".to_string(),
@@ -1075,7 +1069,7 @@ mod tests {
         );
         let local_2 = EventoLibro::nuevo_categoria_creada(
             "evt-2",
-            "2026-11-25T10:01:00Z",
+            instante(2026, 11, 25, 10, 1, 0),
             "disp-local",
             DatosCategoriaCreada {
                 id_categoria: "cat-2".to_string(),
@@ -1085,7 +1079,7 @@ mod tests {
         );
         let remoto_alterado = EventoLibro::nuevo_categoria_creada(
             "evt-1",
-            "2026-11-25T10:05:00Z",
+            instante(2026, 11, 25, 10, 5, 0),
             "disp-remoto",
             DatosCategoriaCreada {
                 id_categoria: "cat-1".to_string(),
@@ -1099,43 +1093,6 @@ mod tests {
 
         assert_eq!(resultado.eventos_rechazados.len(), 1);
         assert_eq!(resultado.eventos_resultantes, locales);
-    }
-
-    #[test]
-    fn validar_exige_instante_rfc3339_en_utc_terminado_en_z() {
-        let cat = DatosCategoriaCreada {
-            id_categoria: "cat-1".to_string(),
-            nombre: "Servicios".to_string(),
-            tipo: crate::dominio::categoria::TipoCategoria::Gasto,
-        };
-
-        let valido_exacto =
-            EventoLibro::nuevo_categoria_creada("evt-1", "2026-11-25T10:00:00Z", "disp-1", cat.clone());
-        let valido_milis = EventoLibro::nuevo_categoria_creada(
-            "evt-2",
-            "2026-11-25T10:00:00.042Z",
-            "disp-1",
-            cat.clone(),
-        );
-        assert!(valido_exacto.validar().is_ok());
-        assert!(valido_milis.validar().is_ok());
-
-        for instante_invalido in [
-            "",
-            "   ",
-            "2026-11-25",
-            "2026-11-25T10:00:00",
-            "2026-11-25T10:00:00+00:00",
-            "2026-11-25T10:00:00-04:00",
-            "2026-11-25T10:00:00z",
-            "fecha-invalida",
-        ] {
-            let ev = EventoLibro::nuevo_categoria_creada("evt-x", instante_invalido, "disp-1", cat.clone());
-            assert!(
-                ev.validar().is_err(),
-                "Debió rechazar instante inválido: {instante_invalido}"
-            );
-        }
     }
 
     #[test]
@@ -1153,17 +1110,17 @@ mod tests {
             gasto_id: "gst-1".to_string(),
             concepto: "Cena".to_string(),
             monto: monto.clone(),
-            fecha: "2026-11-25".to_string(),
+            fecha: instante(2026, 11, 25, 12, 0, 0),
         };
 
         let ev_disp_a = EventoLibro::nuevo_gasto_de_grupo_aplicado(
-            "2026-11-25T10:00:00.010Z",
+            instante(2026, 11, 25, 10, 0, 0),
             "disp-a",
             construir_datos(),
         )
         .unwrap();
         let ev_disp_b = EventoLibro::nuevo_gasto_de_grupo_aplicado(
-            "2026-11-25T10:02:15.500Z",
+            instante(2026, 11, 25, 10, 2, 15),
             "disp-b",
             construir_datos(),
         )
