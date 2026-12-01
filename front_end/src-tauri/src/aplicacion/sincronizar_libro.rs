@@ -129,7 +129,7 @@ pub fn sincronizar_libro(
                 &lote.id,
                 &lote.dispositivo_origen,
                 DireccionLoteSincronizacion::Recibido,
-                &reloj.ahora(),
+                reloj.ahora(),
             )
             .map_err(mapear_error_repositorio)?;
         }
@@ -181,7 +181,7 @@ pub fn sincronizar_libro(
                 let todos_los_ids = ids_remotos.into_iter().collect::<Vec<_>>();
                 repo.registrar_sincronizacion_exitosa(
                     &todos_los_ids,
-                    &fecha_ultima_sincronizacion,
+                    fecha_ultima_sincronizacion,
                 )
                 .map_err(mapear_error_repositorio)?;
                 if let Some(lote) = lote_enviado {
@@ -189,7 +189,7 @@ pub fn sincronizar_libro(
                         &lote.id,
                         dispositivo_id,
                         DireccionLoteSincronizacion::Enviado,
-                        &fecha_ultima_sincronizacion,
+                        fecha_ultima_sincronizacion,
                     )
                     .map_err(mapear_error_repositorio)?;
                 }
