@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use chrono::{DateTime, Utc};
 
 use crate::aplicacion::puertos::{ErrorRepositorio, RepositorioLibro};
 use crate::aplicacion::puertos::sincronizacion::{
@@ -10,7 +11,7 @@ use crate::dominio::evento::EventoLibro;
 pub struct RepositorioLibroEnMemoria {
     eventos: Vec<EventoLibro>,
     ids_eventos_remotos: HashSet<String>,
-    fecha_ultima_sincronizacion: Option<String>,
+    fecha_ultima_sincronizacion: Option<DateTime<Utc>>,
 }
 
 // Funcion para inicializar la lista de EventosLibro (Vec)
@@ -23,8 +24,8 @@ impl RepositorioLibroEnMemoria {
         }
     }
 
-    pub fn fecha_ultima_sincronizacion(&self) -> Option<&str> {
-        self.fecha_ultima_sincronizacion.as_deref()
+    pub fn fecha_ultima_sincronizacion(&self) -> Option<DateTime<Utc>> {
+        self.fecha_ultima_sincronizacion
     }
 }
 
@@ -76,7 +77,7 @@ impl RepositorioLibroSincronizable for RepositorioLibroEnMemoria {
         _id_lote: &str,
         _dispositivo_origen: &str,
         _direccion: DireccionLoteSincronizacion,
-        _fecha: &str,
+        _fecha: DateTime<Utc>,
     ) -> Result<(), ErrorRepositorio> {
         Ok(())
     }
@@ -84,11 +85,11 @@ impl RepositorioLibroSincronizable for RepositorioLibroEnMemoria {
     fn registrar_sincronizacion_exitosa(
         &mut self,
         ids_eventos_remotos: &[String],
-        fecha: &str,
+        fecha: DateTime<Utc>,
     ) -> Result<(), ErrorRepositorio> {
         self.ids_eventos_remotos
             .extend(ids_eventos_remotos.iter().cloned());
-        self.fecha_ultima_sincronizacion = Some(fecha.to_string());
+        self.fecha_ultima_sincronizacion = Some(fecha);
         Ok(())
     }
 }
