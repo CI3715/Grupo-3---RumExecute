@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventoServidorDto {
@@ -42,7 +43,7 @@ pub trait RepositorioSincronizacionLocal: Send + Sync {
         &mut self,
         eventos: &[EventoServidorDto],
         nuevo_cursor: i64,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<(usize, usize), String>; // (aplicados, pendientes)
 }
@@ -62,7 +63,7 @@ impl<'a> SincronizarCambios<'a> {
 
     pub fn ejecutar(
         &mut self,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<ResultadoSincronizacionDto, String> {
         let cursor_local = self.repositorio.obtener_cursor()?;
@@ -89,7 +90,9 @@ impl<'a> SincronizarCambios<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use chrono::TimeZone;
+
+use super::*;
     use std::sync::Mutex;
 
     struct MockCliente {
@@ -124,7 +127,7 @@ mod tests {
             &mut self,
             eventos: &[EventoServidorDto],
             nuevo_cursor: i64,
-            _momento: &str,
+            _momento: DateTime<Utc>,
             _dispositivo: &str,
         ) -> Result<(usize, usize), String> {
             self.lotes_recibidos.push(eventos.to_vec());
@@ -161,7 +164,12 @@ mod tests {
         };
 
         let mut caso_uso = SincronizarCambios::new(&cliente, &mut repo);
-        let res = caso_uso.ejecutar("2026-11-22T12:00:00Z", "app-desktop").unwrap();
+        let res = caso_uso.ejecutar(
+            Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0)
+                .single()
+                .unwrap(),
+            "app-desktop"
+        ).unwrap();
 
         assert_eq!(res.eventos_aplicados, 1);
         assert_eq!(res.nuevo_cursor, 5);
@@ -180,7 +188,12 @@ mod tests {
         };
 
         let mut caso_uso = SincronizarCambios::new(&cliente, &mut repo);
-        let error = caso_uso.ejecutar("2026-11-22T12:00:00Z", "app-desktop").unwrap_err();
+        let error = caso_uso.ejecutar(
+            Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0)
+                .single()
+                .unwrap(),
+            "app-desktop"
+        ).unwrap_err();
 
         assert_eq!(error, "Error de conexión");
         assert_eq!(repo.cursor_guardado, 2);
