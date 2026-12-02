@@ -299,7 +299,7 @@ pub fn validar_fecha_no_futura(
 )-> Result<(), ErrorDominio> {
     if fecha > momento_actual_utc.date_naive() {
         return Err(ErrorDominio::fecha_invalida(
-            "La fecha del movimiento no puede ser futura.",
+            "La fecha del movimiento es futura.",
         ));
     }
 
