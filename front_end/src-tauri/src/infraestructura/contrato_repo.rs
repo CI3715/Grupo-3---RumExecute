@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 
 use crate::aplicacion::puertos::RepositorioLibro;
 use crate::dominio::categoria::TipoCategoria;
@@ -14,10 +15,27 @@ use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
 use crate::infraestructura::sqlite_repo::RepositorioLibroSqlite;
 use rust_decimal::Decimal;
 
+fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+}
+
+fn instante(
+    anio: i32,
+    mes: u32,
+    dia: u32,
+    hora: u32,
+    minuto: u32,
+    segundo: u32,
+) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+        .single()
+        .unwrap()
+}
+
 fn crear_evento(id_evento: &str, id_cuenta: &str) -> EventoLibro {
     EventoLibro::nuevo_cuenta_creada(
         id_evento,
-        "2026-10-15T00:00:00.000Z",
+        instante(2026, 10, 15, 0, 0, 0),
         "dispositivo-prueba",
         DatosCuentaCreada {
             id_cuenta: id_cuenta.to_string(),
@@ -32,7 +50,7 @@ fn crear_evento(id_evento: &str, id_cuenta: &str) -> EventoLibro {
 fn crear_evento_movimiento() -> EventoLibro {
     EventoLibro::nuevo_movimiento_registrado(
         "evento-movimiento",
-        "2026-10-15T01:00:00.000Z",
+        instante(2026, 10, 15, 1, 0, 0),
         "dispositivo-prueba",
         DatosMovimientoRegistrado {
             id_movimiento: "movimiento-1".to_string(),
@@ -40,7 +58,7 @@ fn crear_evento_movimiento() -> EventoLibro {
             tipo: TipoMovimiento::Gasto,
             monto: Monto::parse_movimiento("500,00", CodigoMoneda::USD, 2).unwrap(),
             categoria: None,
-            fecha: "2026-10-15".to_string(),
+            fecha: fecha(2026, 10, 15),
             descripcion: "Gasto de prueba".to_string(),
         },
     )
@@ -49,7 +67,7 @@ fn crear_evento_movimiento() -> EventoLibro {
 fn crear_evento_ajuste() -> EventoLibro {
     EventoLibro::nuevo_movimiento_corregido(
         "evento-ajuste",
-        "2026-10-15T02:00:00.000Z",
+        instante(2026, 10, 15, 2, 0, 0),
         "dispositivo-prueba",
         DatosMovimientoCorregido {
             id_ajuste: "ajuste-1".to_string(),
@@ -58,7 +76,7 @@ fn crear_evento_ajuste() -> EventoLibro {
             monto_ajuste: Monto::new(Decimal::new(45_000, 2), CodigoMoneda::USD),
             monto_original: Monto::parse_movimiento("500,00", CodigoMoneda::USD, 2).unwrap(),
             monto_nuevo: Monto::parse_movimiento("50,00", CodigoMoneda::USD, 2).unwrap(),
-            fecha: "2026-10-15".to_string(),
+            fecha: fecha(2026, 10, 15),
             descripcion: "Corrección de prueba".to_string(),
         },
     )
@@ -67,7 +85,7 @@ fn crear_evento_ajuste() -> EventoLibro {
 fn crear_evento_categoria() -> EventoLibro {
     EventoLibro::nuevo_categoria_creada(
         "evento-categoria",
-        "2026-10-15T03:00:00.000Z",
+        instante(2026, 10, 15, 3, 0, 0),
         "dispositivo-prueba",
         DatosCategoriaCreada {
             id_categoria: "suscripciones".to_string(),
