@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 
 use super::errores::ErrorDominio;
+
+fn es_falso(valor: &bool) -> bool {
+    !*valor
+}
 
 /// Tipo de movimiento o categoría según la especificación (RF-LIB-07).
 /// Las categorías están divididas estrictamente entre Gasto e Ingreso.
@@ -47,12 +51,28 @@ impl FromStr for TipoCategoria {
     }
 }
 
-/// Entidad Categoría del catálogo de fábrica o personalizadas (RF-LIB-07).
+/// Entidad Categoría (RF-LIB-07). Jerarquía de dos niveles: raíz (`id_padre: None`) o subcategoría.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Categoria {
     pub id: String,
     pub nombre: String,
     pub tipo: TipoCategoria,
+    /// Compatible con libros anteriores: si falta en el JSON, es una categoría raíz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_padre: Option<String>,
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub archivada: bool,
+}
+
+/// Construye una categoría raíz sin validar (uso interno del catálogo de fábrica).
+fn raiz(id: &str, nombre: &str, tipo: TipoCategoria) -> Categoria {
+    Categoria {
+        id: id.to_string(),
+        nombre: nombre.to_string(),
+        tipo,
+        id_padre: None,
+        archivada: false,
+    }
 }
 
 impl Categoria {
@@ -70,6 +90,11 @@ impl Categoria {
                 "El nombre de la categoría no puede estar vacío ni contener solo espacios.",
             ));
         }
+        if normalizar_para_comparacion(&nombre).is_empty() {
+            return Err(ErrorDominio::categoria_invalida(
+                "El nombre de la categoría debe contener letras o números.",
+            ));
+        }
 
         let final_id = if id.is_empty() {
             slug_de_texto(&nombre)
@@ -81,17 +106,170 @@ impl Categoria {
             id: final_id,
             nombre,
             tipo,
+            id_padre: None,
+            archivada: false,
         })
     }
+
+    /// Crea una subcategoría bajo `padre`. El tipo se hereda del padre.
+    /// `id` debe venir ya generado (GeneradorId): aquí no se inventa.
+    pub fn nueva_subcategoria(
+        id: impl Into<String>,
+        nombre: impl Into<String>,
+        padre: &Categoria,
+        existentes: &[Categoria],
+    ) -> Result<Self, ErrorDominio> {
+        let id = id.into().trim().to_string();
+        let nombre = nombre.into().trim().to_string();
+
+        if id.is_empty() {
+            return Err(ErrorDominio::categoria_invalida(
+                "La subcategoría necesita un identificador.",
+            ));
+        }
+        validar_alta_en_jerarquia(&id, &nombre, padre.tipo, Some(&padre.id), existentes)?;
+
+        Ok(Self {
+            id,
+            nombre,
+            tipo: padre.tipo,
+            id_padre: Some(padre.id.clone()),
+            archivada: false,
+        })
+    }
+}
+
+/// Una categoría está archivada si lo está ella o su categoría padre.
+/// Es la única fuente de verdad: archivar un padre no emite eventos por sus hijas.
+pub fn esta_archivada(categoria: &Categoria, todas: &[Categoria]) -> bool {
+    if categoria.archivada {
+        return true;
+    }
+    match &categoria.id_padre {
+        Some(id_padre) => todas.iter().any(|c| &c.id == id_padre && c.archivada),
+        None => false,
+    }
+}
+
+/// Valida que no haya otra categoría hermana (mismo padre y mismo tipo) con el mismo
+/// nombre normalizado. Las archivadas también cuentan como hermanas.
+pub fn validar_nombre_hermana(
+    nombre: &str,
+    tipo: TipoCategoria,
+    id_padre: Option<&str>,
+    existentes: &[Categoria],
+) -> Result<(), ErrorDominio> {
+    let norm = normalizar_para_comparacion(nombre);
+    if norm.is_empty() {
+        return Err(ErrorDominio::categoria_invalida(
+            "El nombre de la categoría debe contener letras o números.",
+        ));
+    }
+
+    let choca = existentes.iter().find(|c| {
+        c.id_padre.as_deref() == id_padre
+            && c.tipo == tipo
+            && normalizar_para_comparacion(&c.nombre) == norm
+    });
+    if let Some(hermana) = choca {
+        return Err(ErrorDominio::categoria_invalida(format!(
+            "Ya existe una categoría llamada '{}' en este nivel. Elige un nombre distinto.",
+            hermana.nombre
+        )));
+    }
+    Ok(())
+}
+
+/// Reglas de alta de una categoría (raíz si `id_padre` es `None`, subcategoría si no).
+/// También se usa al aplicar un evento de categoría que llega por importación o sincronización,
+/// donde el tipo viene declarado y debe coincidir con el del padre.
+pub fn validar_alta_en_jerarquia(
+    id: &str,
+    nombre: &str,
+    tipo: TipoCategoria,
+    id_padre: Option<&str>,
+    existentes: &[Categoria],
+) -> Result<(), ErrorDominio> {
+    if existentes.iter().any(|c| c.id == id) {
+        return Err(ErrorDominio::categoria_invalida(
+            "Ya existe una categoría con ese identificador.",
+        ));
+    }
+
+    if let Some(id_padre) = id_padre {
+        let padre = existentes
+            .iter()
+            .find(|c| c.id == id_padre)
+            .ok_or_else(|| ErrorDominio::categoria_invalida("La categoría padre no existe."))?;
+
+        if padre.id_padre.is_some() {
+            return Err(ErrorDominio::categoria_invalida(
+                "Una subcategoría no puede contener otra subcategoría: solo hay dos niveles.",
+            ));
+        }
+        if padre.tipo != tipo {
+            return Err(ErrorDominio::categoria_invalida(format!(
+                "La subcategoría debe ser de tipo '{}', igual que su categoría '{}'.",
+                padre.tipo, padre.nombre
+            )));
+        }
+        if esta_archivada(padre, existentes) {
+            return Err(ErrorDominio::categoria_invalida(format!(
+                "La categoría '{}' está archivada y no admite subcategorías nuevas.",
+                padre.nombre
+            )));
+        }
+    }
+
+    validar_nombre_hermana(nombre, tipo, id_padre, existentes)
+}
+
+/// Devuelve los grupos de ids de hermanas activas con el mismo nombre normalizado
+/// (por ejemplo, creadas sin conexión en dos dispositivos). Las archivadas se excluyen,
+/// de modo que archivar una hace desaparecer el aviso. Orden determinista.
+pub fn grupos_hermanas_duplicadas(categorias: &[Categoria]) -> Vec<Vec<String>> {
+    let mut grupos: BTreeMap<(Option<String>, &'static str, String), Vec<String>> = BTreeMap::new();
+
+    for c in categorias.iter().filter(|c| !esta_archivada(c, categorias)) {
+        let clave = (
+            c.id_padre.clone(),
+            c.tipo.as_str(),
+            normalizar_para_comparacion(&c.nombre),
+        );
+        grupos.entry(clave).or_default().push(c.id.clone());
+    }
+
+    grupos
+        .into_values()
+        .filter(|ids| ids.len() > 1)
+        .map(|mut ids| {
+            ids.sort();
+            ids
+        })
+        .collect()
+}
+
+/// Eliminar solo es posible si la categoría (y sus subcategorías) nunca tuvo movimientos
+/// ni presupuesto. El dominio no ve los movimientos: `aplicacion` calcula `en_uso`.
+pub fn validar_eliminacion(categoria: &Categoria, en_uso: bool) -> Result<(), ErrorDominio> {
+    if en_uso {
+        return Err(ErrorDominio::categoria_invalida(format!(
+            "No se puede eliminar '{}' porque tiene movimientos o presupuesto. Puedes archivarla.",
+            categoria.nombre
+        )));
+    }
+    Ok(())
 }
 
 /// Normaliza una cadena eliminando espacios extras, convirtiendo a minúsculas
 /// y sustituyendo tildes comunes para comparaciones insensibles a variantes ortográficas.
 pub fn normalizar_para_comparacion(texto: &str) -> String {
-    texto
+    let limpio: String = texto
         .trim()
         .to_lowercase()
         .chars()
+        //Filtra los caracteres combinantes
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c))
         .map(|c| match c {
             'á' | 'à' | 'ä' | 'â' => 'a',
             'é' | 'è' | 'ë' | 'ê' => 'e',
@@ -100,7 +278,9 @@ pub fn normalizar_para_comparacion(texto: &str) -> String {
             'ú' | 'ù' | 'ü' | 'û' => 'u',
             _ => c,
         })
-        .collect()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    limpio.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Genera un identificador slug simple a partir de un nombre.
@@ -129,64 +309,19 @@ fn slug_de_texto(texto: &str) -> String {
 /// - Regalos
 /// - Otros ingresos
 pub fn catalogo_categorias() -> Vec<Categoria> {
+    use TipoCategoria::{Gasto, Ingreso};
     vec![
-        // Gastos
-        Categoria {
-            id: "alimentacion".to_string(),
-            nombre: "Alimentación".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        Categoria {
-            id: "transporte".to_string(),
-            nombre: "Transporte".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        Categoria {
-            id: "servicios".to_string(),
-            nombre: "Servicios".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        Categoria {
-            id: "salud".to_string(),
-            nombre: "Salud".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        Categoria {
-            id: "educacion".to_string(),
-            nombre: "Educación".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        Categoria {
-            id: "entretenimiento".to_string(),
-            nombre: "Entretenimiento".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        Categoria {
-            id: "otros_gastos".to_string(),
-            nombre: "Otros gastos".to_string(),
-            tipo: TipoCategoria::Gasto,
-        },
-        // Ingresos
-        Categoria {
-            id: "salario".to_string(),
-            nombre: "Salario".to_string(),
-            tipo: TipoCategoria::Ingreso,
-        },
-        Categoria {
-            id: "ventas".to_string(),
-            nombre: "Ventas".to_string(),
-            tipo: TipoCategoria::Ingreso,
-        },
-        Categoria {
-            id: "regalos".to_string(),
-            nombre: "Regalos".to_string(),
-            tipo: TipoCategoria::Ingreso,
-        },
-        Categoria {
-            id: "otros_ingresos".to_string(),
-            nombre: "Otros ingresos".to_string(),
-            tipo: TipoCategoria::Ingreso,
-        },
+        raiz("alimentacion", "Alimentación", Gasto),
+        raiz("transporte", "Transporte", Gasto),
+        raiz("servicios", "Servicios", Gasto),
+        raiz("salud", "Salud", Gasto),
+        raiz("educacion", "Educación", Gasto),
+        raiz("entretenimiento", "Entretenimiento", Gasto),
+        raiz("otros_gastos", "Otros gastos", Gasto),
+        raiz("salario", "Salario", Ingreso),
+        raiz("ventas", "Ventas", Ingreso),
+        raiz("regalos", "Regalos", Ingreso),
+        raiz("otros_ingresos", "Otros ingresos", Ingreso),
     ]
 }
 
@@ -291,7 +426,10 @@ pub fn validar_nueva_categoria_no_duplicada(
 
     let norm = normalizar_para_comparacion(clean);
     for cat in categorias_existentes {
-        if cat.tipo == tipo && normalizar_para_comparacion(&cat.nombre) == norm {
+        if cat.id_padre.is_none()
+            && cat.tipo == tipo
+            && normalizar_para_comparacion(&cat.nombre) == norm
+        {
             return Err(ErrorDominio::categoria_invalida(format!(
                 "Ya existe una categoría de {} con el nombre '{}'. Elige un nombre distinto.",
                 tipo, cat.nombre
@@ -307,7 +445,7 @@ pub fn validar_nueva_categoria_no_duplicada(
 ///
 /// La comparación es insensible a mayúsculas, minúsculas, espacios externos y acentos.
 pub fn validar_sin_duplicados_mismo_tipo(categorias: &[Categoria]) -> Result<(), ErrorDominio> {
-    let mut vistas: HashSet<(TipoCategoria, String)> = HashSet::new();
+    let mut vistas: HashSet<(Option<String>, TipoCategoria, String)> = HashSet::new();
 
     for cat in categorias {
         let nombre_trim = cat.nombre.trim();
@@ -317,7 +455,11 @@ pub fn validar_sin_duplicados_mismo_tipo(categorias: &[Categoria]) -> Result<(),
             ));
         }
 
-        let clave = (cat.tipo, normalizar_para_comparacion(nombre_trim));
+        let clave = (
+            cat.id_padre.clone(),
+            cat.tipo,
+            normalizar_para_comparacion(nombre_trim),
+        );
         if !vistas.insert(clave) {
             return Err(ErrorDominio::categoria_invalida(format!(
                 "No se permiten categorías duplicadas del mismo tipo: '{}' ({}) ya existe en el catálogo.",
@@ -343,7 +485,10 @@ pub fn validar_categoria_no_repetida(
     }
 
     for cat in existentes {
-        if cat.tipo == nueva.tipo && normalizar_para_comparacion(&cat.nombre) == nombre_nuevo_norm {
+        if cat.id_padre == nueva.id_padre
+            && cat.tipo == nueva.tipo
+            && normalizar_para_comparacion(&cat.nombre) == nombre_nuevo_norm
+        {
             return Err(ErrorDominio::categoria_invalida(format!(
                 "Ya existe una categoría '{}' para movimientos de tipo '{}'.",
                 cat.nombre, nueva.tipo
@@ -502,6 +647,8 @@ mod tests {
             id: "alimentacion_2".to_string(),
             nombre: "  alimentación  ".to_string(),
             tipo: TipoCategoria::Gasto,
+            id_padre: None,
+            archivada: false,
         });
 
         let err = validar_sin_duplicados_mismo_tipo(&categorias)
@@ -520,11 +667,15 @@ mod tests {
                 id: "otros_gasto".to_string(),
                 nombre: "Otros".to_string(),
                 tipo: TipoCategoria::Gasto,
+                id_padre: None,
+                archivada: false,
             },
             Categoria {
                 id: "otros_ingreso".to_string(),
                 nombre: "Otros".to_string(),
                 tipo: TipoCategoria::Ingreso,
+                id_padre: None,
+                archivada: false,
             },
         ];
 
@@ -540,6 +691,8 @@ mod tests {
             id: "transporte_nuevo".to_string(),
             nombre: "transporte".to_string(),
             tipo: TipoCategoria::Gasto,
+            id_padre: None,
+            archivada: false,
         };
         let err = validar_categoria_no_repetida(&existentes, &duplicada)
             .expect_err("Debe rechazar categoría repetida del mismo tipo");
@@ -550,6 +703,8 @@ mod tests {
             id: "viajes".to_string(),
             nombre: "Viajes".to_string(),
             tipo: TipoCategoria::Gasto,
+            id_padre: None,
+            archivada: false,
         };
         assert!(validar_categoria_no_repetida(&existentes, &valida).is_ok());
     }
@@ -598,6 +753,8 @@ mod tests {
             id: "salud".to_string(),
             nombre: "Salud".to_string(),
             tipo: TipoCategoria::Gasto,
+            id_padre: None,
+            archivada: false,
         };
         let json = serde_json::to_string(&cat).unwrap();
         assert!(json.contains("\"id\":\"salud\""));
@@ -606,5 +763,201 @@ mod tests {
 
         let deserializada: Categoria = serde_json::from_str(&json).unwrap();
         assert_eq!(cat, deserializada);
+    }
+
+    #[test]
+    fn normalizar_conserva_ñ_y_distingue_de_n() {
+        assert_eq!(normalizar_para_comparacion("Año"), "año");
+        assert_ne!(
+            normalizar_para_comparacion("Año"),
+            normalizar_para_comparacion("Ano")
+        );
+    }
+
+    #[test]
+    fn normalizar_cambia_signos_a_espacio() {
+        let casos = [
+            ("A-B", "a b"),
+            ("pan/queso", "pan queso"),
+            ("Mercado del Sabado!", "mercado del sabado"),
+        ];
+
+        for (entrada, esperado) in casos {
+            assert_eq!(
+                normalizar_para_comparacion(entrada),
+                esperado,
+                "entrada: {entrada:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn normalizar_quita_espacios_extra() {
+        assert_eq!(
+            normalizar_para_comparacion("   MERCADO     del sabado"),
+            "mercado del sabado"
+        );
+    }
+
+    #[test]
+    fn normalizar_quita_nfd() {
+        assert_eq!(normalizar_para_comparacion("cafe\u{0301}"), "cafe");
+    }
+
+    #[test]
+    fn normalizar_texto_sin_contenido_da_cadena_vacia() {
+        assert_eq!(normalizar_para_comparacion("!!!"), "");
+        assert_eq!(normalizar_para_comparacion(""), "");
+    }
+
+    #[test]
+    fn normalizar_trata_piso_como_separador() {
+        assert_eq!(normalizar_para_comparacion("otros_gastos"), "otros gastos");
+    }
+
+    #[test]
+    fn normalizar_idempotente() {
+        assert_eq!(
+            normalizar_para_comparacion(
+                normalizar_para_comparacion("  !!!Paralelepípedo").as_str()
+            ),
+            normalizar_para_comparacion("  !!!Paralelepípedo")
+        );
+        assert_eq!(
+            normalizar_para_comparacion(normalizar_para_comparacion("A -- B_c").as_str()),
+            normalizar_para_comparacion("A -- B_c")
+        );
+    }
+
+    #[test]
+    fn categoria_rechaza_solo_signos() {
+        let err = Categoria::nueva("", "!!!", TipoCategoria::Gasto)
+            .expect_err("Debe fallar si tiene solo signos");
+        assert_eq!(err.campo, "categoria");
+        assert!(!err.mensaje.contains("INV-"), "mensaje: {:?}", err.mensaje);
+        assert!(!err.mensaje.contains("RF-"), "mensaje: {:?}", err.mensaje);
+    }
+
+    fn raiz_gasto(id: &str, nombre: &str) -> Categoria {
+        Categoria::nueva(id, nombre, TipoCategoria::Gasto).unwrap()
+    }
+
+    fn sub(id: &str, nombre: &str, padre: &Categoria, todas: &[Categoria]) -> Categoria {
+        Categoria::nueva_subcategoria(id, nombre, padre, todas).unwrap()
+    }
+
+    #[test]
+    fn subcategoria_valida_hereda_tipo_y_padre() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let s = sub("mercado", "Mercado", &alim, &[alim.clone()]);
+        assert_eq!(s.id_padre.as_deref(), Some("alimentacion"));
+        assert_eq!(s.tipo, TipoCategoria::Gasto);
+        assert!(!s.archivada);
+    }
+
+    #[test]
+    fn tercer_nivel_es_rechazado() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let merc = sub("mercado", "Mercado", &alim, &[alim.clone()]);
+        let todas = vec![alim, merc.clone()];
+        let err = Categoria::nueva_subcategoria("frutas", "Frutas", &merc, &todas).unwrap_err();
+        assert_eq!(err.campo, "categoria");
+        assert!(!err.mensaje.contains("INV-") && !err.mensaje.contains("RF-"));
+    }
+
+    #[test]
+    fn hermanas_con_mismo_nombre_normalizado_son_rechazadas() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let merc = sub("mercado", "Mercado", &alim, &[alim.clone()]);
+        let todas = vec![alim.clone(), merc];
+        for nombre in ["mercado", " MERCADO ", "Mércado"] {
+            let r = Categoria::nueva_subcategoria("otro", nombre, &alim, &todas);
+            assert!(r.is_err(), "debía rechazar {nombre:?}");
+        }
+    }
+
+    #[test]
+    fn mismo_nombre_bajo_padres_distintos_es_valido() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let hogar = raiz_gasto("hogar", "Hogar");
+        let merc = sub("mercado", "Mercado", &alim, &[alim.clone(), hogar.clone()]);
+        let todas = vec![alim, hogar.clone(), merc];
+        assert!(Categoria::nueva_subcategoria("mercado_h", "Mercado", &hogar, &todas).is_ok());
+    }
+
+    #[test]
+    fn raiz_y_subcategoria_con_mismo_nombre_no_son_hermanas() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let todas = vec![alim.clone()];
+        assert!(Categoria::nueva_subcategoria("alim_sub", "Alimentación", &alim, &todas).is_ok());
+    }
+
+    #[test]
+    fn tipo_declarado_distinto_al_del_padre_es_rechazado() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let r = validar_alta_en_jerarquia(
+            "x",
+            "Extra",
+            TipoCategoria::Ingreso,
+            Some("alimentacion"),
+            &[alim],
+        );
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn padre_inexistente_es_rechazado() {
+        let r = validar_alta_en_jerarquia("x", "Extra", TipoCategoria::Gasto, Some("nada"), &[]);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn padre_archivado_no_admite_subcategorias_y_archivado_se_hereda() {
+        let mut alim = raiz_gasto("alimentacion", "Alimentación");
+        let merc = sub("mercado", "Mercado", &alim, &[alim.clone()]);
+        alim.archivada = true;
+        let todas = vec![alim.clone(), merc.clone()];
+        assert!(esta_archivada(&merc, &todas));
+        assert!(Categoria::nueva_subcategoria("delivery", "Delivery", &alim, &todas).is_err());
+    }
+
+    #[test]
+    fn id_repetido_es_rechazado() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let r = Categoria::nueva_subcategoria("alimentacion", "Mercado", &alim, &[alim.clone()]);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn json_anterior_sin_id_padre_se_lee_y_se_escribe_identico() {
+        let viejo = r#"{"id":"salud","nombre":"Salud","tipo":"gasto"}"#;
+        let cat: Categoria = serde_json::from_str(viejo).unwrap();
+        assert_eq!(cat.id_padre, None);
+        assert!(!cat.archivada);
+        assert_eq!(serde_json::to_string(&cat).unwrap(), viejo);
+    }
+
+    #[test]
+    fn grupos_duplicados_se_detectan_y_se_apagan_al_archivar() {
+        let alim = raiz_gasto("alimentacion", "Alimentación");
+        let a = sub("m_a", "Mercado", &alim, &[alim.clone()]);
+        let mut b = a.clone();
+        b.id = "m_b".to_string();
+        let mut todas = vec![alim, a, b];
+        assert_eq!(
+            grupos_hermanas_duplicadas(&todas),
+            vec![vec!["m_a".to_string(), "m_b".to_string()]]
+        );
+        todas[2].archivada = true;
+        assert!(grupos_hermanas_duplicadas(&todas).is_empty());
+    }
+
+    #[test]
+    fn eliminar_con_uso_se_rechaza_y_ofrece_archivar() {
+        let c = raiz_gasto("delivery", "Delivery");
+        assert!(validar_eliminacion(&c, false).is_ok());
+        let err = validar_eliminacion(&c, true).unwrap_err();
+        assert!(err.mensaje.contains("archivarla"));
+        assert!(!err.mensaje.contains("INV-") && !err.mensaje.contains("RF-"));
     }
 }

@@ -189,6 +189,7 @@ mod tests {
                     id_categoria: "cat-1".to_string(),
                     nombre: "Alimentación".to_string(),
                     tipo: TipoCategoria::Gasto,
+                    id_padre: None,
                 },
             ),
             EventoLibro::nuevo_movimiento_registrado(

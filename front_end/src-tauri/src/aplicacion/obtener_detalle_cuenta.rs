@@ -114,6 +114,12 @@ pub fn obtener_detalle_cuenta(
                 }
             }
             EventoLibro::CategoriaCreada { .. }
+            // TODO [E9-M3]
+            | EventoLibro::CategoriaRenombrada { .. }
+            | EventoLibro::CategoriaArchivada { .. }
+            | EventoLibro::CategoriaEliminada { .. }
+            | EventoLibro::PresupuestoDefinido { .. }
+            | EventoLibro::PresupuestoEliminado { .. }
             | EventoLibro::TasaRegistrada { .. }
             | EventoLibro::TasaEliminada { .. }
             | EventoLibro::MonedaBaseCambiada { .. }

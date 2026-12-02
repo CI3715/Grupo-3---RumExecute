@@ -90,6 +90,8 @@ pub fn registrar_movimiento(
                     id: datos.id_categoria,
                     nombre: datos.nombre,
                     tipo: datos.tipo,
+                    id_padre: datos.id_padre,
+                    archivada: false,
                 });
             }
             _ => {}
@@ -403,6 +405,7 @@ mod tests {
                     id_categoria: "cursos_online".to_string(),
                     nombre: "Cursos Online".to_string(),
                     tipo: TipoCategoria::Gasto,
+                    id_padre: None,
                 },
             ))
             .unwrap();

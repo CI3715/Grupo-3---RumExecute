@@ -32,6 +32,8 @@ pub fn listar_categorias(
                     id: datos.id_categoria,
                     nombre: datos.nombre,
                     tipo: datos.tipo,
+                    id_padre: datos.id_padre,
+                    archivada: false,
                 });
             }
         }
@@ -75,6 +77,7 @@ mod tests {
                 id_categoria: "cripto".to_string(),
                 nombre: "Criptomonedas".to_string(),
                 tipo: TipoCategoria::Ingreso,
+                id_padre: None,
             },
         );
         repo.guardar(evento).unwrap();

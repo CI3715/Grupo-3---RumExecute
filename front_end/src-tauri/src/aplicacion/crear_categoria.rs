@@ -67,6 +67,8 @@ pub fn crear_categoria(
                 id: datos.id_categoria,
                 nombre: datos.nombre,
                 tipo: datos.tipo,
+                id_padre: datos.id_padre,
+                archivada: false,
             });
         }
     }
@@ -83,6 +85,7 @@ pub fn crear_categoria(
         id_categoria,
         nombre: categoria.nombre.clone(),
         tipo,
+        id_padre: None,
     };
 
     let evento = EventoLibro::nuevo_categoria_creada(

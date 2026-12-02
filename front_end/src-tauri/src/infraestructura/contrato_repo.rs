@@ -91,6 +91,7 @@ fn crear_evento_categoria() -> EventoLibro {
             id_categoria: "suscripciones".to_string(),
             nombre: "Suscripciones".to_string(),
             tipo: TipoCategoria::Gasto,
+            id_padre: None,
         },
     )
 }
