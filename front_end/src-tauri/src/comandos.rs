@@ -387,7 +387,7 @@ pub fn elegir_cuenta_grupo(
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
 
     let partes_aplicadas = repo
-        .asignar_cuenta_grupo(&grupo_id, &cuenta_id, &moneda, &momento_actual, "app-desktop")
+        .asignar_cuenta_grupo(&grupo_id, &cuenta_id, &moneda, momento_actual, "app-desktop")
         .map_err(|e| e.0)?;
 
     Ok(ResultadoElegirCuentaDto {
@@ -425,7 +425,7 @@ pub async fn sincronizar_cambios(
         repo.aplicar_lote_cambios(
             &cambios_servidor.eventos,
             cambios_servidor.nuevo_cursor,
-            &momento_actual,
+            momento_actual,
             "app-desktop",
         )
         .map_err(|e| e.0)?
@@ -544,7 +544,10 @@ pub fn encolar_gasto_offline(
         regla_division: entrada.regla_division,
         participantes: entrada.participantes,
         valores: entrada.valores,
-        creado_en: momento_actual,
+        creado_en: momento_actual.to_rfc3339_opts(
+            chrono::SecondsFormat::AutoSi,
+            true,
+        ),
         estado: "PENDIENTE".to_string(),
         error_mensaje: None,
     };
