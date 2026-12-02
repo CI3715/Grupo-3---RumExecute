@@ -70,6 +70,11 @@ impl Categoria {
                 "El nombre de la categoría no puede estar vacío ni contener solo espacios.",
             ));
         }
+        if normalizar_para_comparacion(&nombre).is_empty() {
+            return Err(ErrorDominio::categoria_invalida(
+                "El nombre de la categoría debe contener letras o números.",
+            ));
+        }
 
         let final_id = if id.is_empty() {
             slug_de_texto(&nombre)
@@ -88,10 +93,12 @@ impl Categoria {
 /// Normaliza una cadena eliminando espacios extras, convirtiendo a minúsculas
 /// y sustituyendo tildes comunes para comparaciones insensibles a variantes ortográficas.
 pub fn normalizar_para_comparacion(texto: &str) -> String {
-    texto
+    let limpio: String = texto
         .trim()
         .to_lowercase()
         .chars()
+        //Filtra los caracteres combinantes
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c))
         .map(|c| match c {
             'á' | 'à' | 'ä' | 'â' => 'a',
             'é' | 'è' | 'ë' | 'ê' => 'e',
@@ -100,7 +107,9 @@ pub fn normalizar_para_comparacion(texto: &str) -> String {
             'ú' | 'ù' | 'ü' | 'û' => 'u',
             _ => c,
         })
-        .collect()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    limpio.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Genera un identificador slug simple a partir de un nombre.
@@ -606,5 +615,78 @@ mod tests {
 
         let deserializada: Categoria = serde_json::from_str(&json).unwrap();
         assert_eq!(cat, deserializada);
+    }
+
+    #[test]
+    fn normalizar_conserva_ñ_y_distingue_de_n() {
+        assert_eq!(normalizar_para_comparacion("Año"), "año");
+        assert_ne!(
+            normalizar_para_comparacion("Año"),
+            normalizar_para_comparacion("Ano")
+        );
+    }
+
+    #[test]
+    fn normalizar_cambia_signos_a_espacio() {
+        let casos = [
+            ("A-B", "a b"),
+            ("pan/queso", "pan queso"),
+            ("Mercado del Sabado!", "mercado del sabado"),
+        ];
+
+        for (entrada, esperado) in casos {
+            assert_eq!(
+                normalizar_para_comparacion(entrada),
+                esperado,
+                "entrada: {entrada:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn normalizar_quita_espacios_extra() {
+        assert_eq!(
+            normalizar_para_comparacion("   MERCADO     del sabado"),
+            "mercado del sabado"
+        );
+    }
+
+    #[test]
+    fn normalizar_quita_nfd() {
+        assert_eq!(normalizar_para_comparacion("cafe\u{0301}"), "cafe");
+    }
+
+    #[test]
+    fn normalizar_texto_sin_contenido_da_cadena_vacia() {
+        assert_eq!(normalizar_para_comparacion("!!!"), "");
+        assert_eq!(normalizar_para_comparacion(""), "");
+    }
+
+    #[test]
+    fn normalizar_trata_piso_como_separador() {
+        assert_eq!(normalizar_para_comparacion("otros_gastos"), "otros gastos");
+    }
+
+    #[test]
+    fn normalizar_idempotente() {
+        assert_eq!(
+            normalizar_para_comparacion(
+                normalizar_para_comparacion("  !!!Paralelepípedo").as_str()
+            ),
+            normalizar_para_comparacion("  !!!Paralelepípedo")
+        );
+        assert_eq!(
+            normalizar_para_comparacion(normalizar_para_comparacion("A -- B_c").as_str()),
+            normalizar_para_comparacion("A -- B_c")
+        );
+    }
+
+    #[test]
+    fn categoria_rechaza_solo_signos() {
+        let err = Categoria::nueva("", "!!!", TipoCategoria::Gasto)
+            .expect_err("Debe fallar si tiene solo signos");
+        assert_eq!(err.campo, "categoria");
+        assert!(!err.mensaje.contains("INV-"), "mensaje: {:?}", err.mensaje);
+        assert!(!err.mensaje.contains("RF-"), "mensaje: {:?}", err.mensaje);
     }
 }
