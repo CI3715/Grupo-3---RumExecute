@@ -155,6 +155,8 @@ fn validar_evento(
         EventoLibro::CategoriaRenombrada { .. } => "categoria_renombrada",
         EventoLibro::CategoriaArchivada { .. } => "categoria_archivada",
         EventoLibro::CategoriaEliminada { .. } => "categoria_eliminada",
+        EventoLibro::PresupuestoDefinido { .. } => "presupuesto_definido",
+        EventoLibro::PresupuestoEliminado { .. } => "presupuesto_eliminado",
         EventoLibro::TasaRegistrada { .. } => "tasa_registrada",
         EventoLibro::TasaEliminada { .. } => "tasa_eliminada",
         EventoLibro::MonedaBaseCambiada { .. } => "moneda_base_cambiada",
@@ -172,6 +174,8 @@ fn validar_evento(
         | EventoLibro::CategoriaRenombrada { .. }
         | EventoLibro::CategoriaArchivada { .. }
         | EventoLibro::CategoriaEliminada { .. } => {}
+        | EventoLibro::PresupuestoDefinido { .. }
+        | EventoLibro::PresupuestoEliminado { .. } => {}
         EventoLibro::MovimientoRegistrado {
             momento_registro,
             datos,

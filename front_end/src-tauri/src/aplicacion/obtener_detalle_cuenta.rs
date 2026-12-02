@@ -118,6 +118,8 @@ pub fn obtener_detalle_cuenta(
             | EventoLibro::CategoriaRenombrada { .. }
             | EventoLibro::CategoriaArchivada { .. }
             | EventoLibro::CategoriaEliminada { .. }
+            | EventoLibro::PresupuestoDefinido { .. }
+            | EventoLibro::PresupuestoEliminado { .. }
             | EventoLibro::TasaRegistrada { .. }
             | EventoLibro::TasaEliminada { .. }
             | EventoLibro::MonedaBaseCambiada { .. }

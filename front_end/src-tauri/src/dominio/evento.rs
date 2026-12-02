@@ -120,6 +120,22 @@ pub struct DatosMonedaCreada {
     pub decimales: u32,
 }
 
+/// Datos asociados a la definición o actualización de un presupuesto mensual (RF-PRE-01).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatosPresupuestoDefinido {
+    pub id_categoria: String,
+    pub monto_limite: Decimal,
+    pub umbral_porcentaje: u8,
+    pub mes_inicio: String,
+}
+
+/// Datos asociados a la eliminación de un presupuesto desde `mes_inicio` en adelante.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatosPresupuestoEliminado {
+    pub id_categoria: String,
+    pub mes_inicio: String,
+}
+
 /// Evento inmutable del libro contable (Event Sourcing - INV-13, INV-04).
 ///
 /// Cada evento representa un hecho consumado que nunca se modifica ni se borra.
@@ -180,6 +196,20 @@ pub enum EventoLibro {
         momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosCategoriaEliminada,
+    },
+    PresupuestoDefinido {
+        id: String,
+        tipo: String,
+        momento_registro: DateTime<Utc>,
+        dispositivo_origen: String,
+        datos: DatosPresupuestoDefinido,
+    },
+    PresupuestoEliminado {
+        id: String,
+        tipo: String,
+        momento_registro: DateTime<Utc>,
+        dispositivo_origen: String,
+        datos: DatosPresupuestoEliminado,
     },
     TasaRegistrada {
         id: String,
@@ -353,6 +383,38 @@ impl EventoLibro {
         }
     }
 
+    /// Constructor para la definición o actualización de un presupuesto mensual (RF-PRE-01).
+    pub fn nuevo_presupuesto_definido(
+        id: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
+        dispositivo_origen: impl Into<String>,
+        datos: DatosPresupuestoDefinido,
+    ) -> Self {
+        Self::PresupuestoDefinido {
+            id: id.into(),
+            tipo: "presupuesto_definido".to_string(),
+            momento_registro: momento_registro.into(),
+            dispositivo_origen: dispositivo_origen.into(),
+            datos,
+        }
+    }
+
+    /// Constructor para la eliminación de un presupuesto mensual desde un mes dado.
+    pub fn nuevo_presupuesto_eliminado(
+        id: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
+        dispositivo_origen: impl Into<String>,
+        datos: DatosPresupuestoEliminado,
+    ) -> Self {
+        Self::PresupuestoEliminado {
+            id: id.into(),
+            tipo: "presupuesto_eliminado".to_string(),
+            momento_registro: momento_registro.into(),
+            dispositivo_origen: dispositivo_origen.into(),
+            datos,
+        }
+    }
+
     /// Constructor para un evento de registro de tasa nueva
     pub fn nuevo_tasa_registrada(
         id: impl Into<String>,
@@ -457,6 +519,8 @@ impl EventoLibro {
             | EventoLibro::CategoriaRenombrada { id, .. }
             | EventoLibro::CategoriaArchivada { id, .. }
             | EventoLibro::CategoriaEliminada { id, .. }
+            | EventoLibro::PresupuestoDefinido { id, .. }
+            | EventoLibro::PresupuestoEliminado { id, .. }
             | EventoLibro::TasaRegistrada { id, .. }
             | EventoLibro::TasaEliminada { id, .. }
             | EventoLibro::MonedaBaseCambiada { id, .. }
@@ -475,6 +539,8 @@ impl EventoLibro {
             | EventoLibro::CategoriaRenombrada { tipo, .. }
             | EventoLibro::CategoriaArchivada { tipo, .. }
             | EventoLibro::CategoriaEliminada { tipo, .. }
+            | EventoLibro::PresupuestoDefinido { tipo, .. }
+            | EventoLibro::PresupuestoEliminado { tipo, .. }
             | EventoLibro::TasaRegistrada { tipo, .. }
             | EventoLibro::TasaEliminada { tipo, .. }
             | EventoLibro::MonedaBaseCambiada { tipo, .. }
@@ -505,6 +571,12 @@ impl EventoLibro {
                 momento_registro, ..
             }
             | EventoLibro::CategoriaEliminada {
+                momento_registro, ..
+            }
+            | EventoLibro::PresupuestoDefinido {
+                momento_registro, ..
+            }
+            | EventoLibro::PresupuestoEliminado {
                 momento_registro, ..
             }
             | EventoLibro::TasaRegistrada {
@@ -549,6 +621,12 @@ impl EventoLibro {
             | EventoLibro::CategoriaEliminada {
                 dispositivo_origen, ..
             }
+            | EventoLibro::PresupuestoDefinido {
+                dispositivo_origen, ..
+            }
+            | EventoLibro::PresupuestoEliminado {
+                dispositivo_origen, ..
+            }
             | EventoLibro::TasaRegistrada {
                 dispositivo_origen, ..
             }
@@ -578,6 +656,8 @@ impl EventoLibro {
             | EventoLibro::CategoriaRenombrada { .. }
             | EventoLibro::CategoriaArchivada { .. }
             | EventoLibro::CategoriaEliminada { .. }
+            | EventoLibro::PresupuestoDefinido { .. }
+            | EventoLibro::PresupuestoEliminado { .. }
             | EventoLibro::TasaRegistrada { .. }
             | EventoLibro::TasaEliminada { .. }
             | EventoLibro::MonedaBaseCambiada { .. }
