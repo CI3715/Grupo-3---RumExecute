@@ -12,6 +12,7 @@ use crate::dominio::movimiento::{
 };
 use rust_decimal::Decimal;
 use std::collections::HashSet;
+use chrono::NaiveDate;
 
 use crate::aplicacion::dto::{
     CuentaPatrimonioDto, CuentaPatrimonioProyeccion, ErrorValidacionDto, MonedaBaseProyeccion,
@@ -48,21 +49,22 @@ pub fn consultar_patrimonio(
 ) -> Result<PatrimonioDto, ErrorConsultarPatrimonio> {
     let eventos = repo.listar_eventos()?;
     let ahora = reloj.ahora();
-    let fecha_consulta = entrada
-        .fecha_consulta
-        .unwrap_or_else(|| ahora.chars().take(10).collect());
-    if fecha_consulta.len() != 10 {
-        return Err(ErrorDominio::fecha_invalida(
-            "La fecha de consulta debe tener el formato YYYY-MM-DD.",
-        )
-        .into());
-    }
-    validar_fecha_no_futura(&fecha_consulta, &ahora)?;
+    
+    let fecha_consulta = match entrada.fecha_consulta {
+        Some(fecha) => NaiveDate::parse_from_str(fecha.trim(), "%Y-%m-%d")
+            .map_err(|_| {
+                ErrorDominio::fecha_invalida(
+                    "La fecha de consulta debe tener el formato YYYY-MM-DD y ser válida."
+                )
+            })?,
+        None => ahora.date_naive(),
+    };
+    validar_fecha_no_futura(fecha_consulta, ahora)?;
 
     let catalogo = catalogo_desde_eventos(&eventos)?;
     let codigo_base = moneda_base_desde_eventos(&eventos);
     let decimales_base = catalogo.decimales(&codigo_base)?;
-    let cuentas = reconstruir_cuentas(&eventos, &fecha_consulta)?;
+    let cuentas = reconstruir_cuentas(&eventos, fecha_consulta)?;
     let tasas = tasas_activas_desde_eventos(&eventos)?
         .into_iter()
         .map(|identificada| TasaCambioProyeccion {
@@ -70,7 +72,7 @@ pub fn consultar_patrimonio(
             origen: identificada.tasa.par.origen.to_string(),
             destino: identificada.tasa.par.destino.to_string(),
             valor: identificada.tasa.valor,
-            fecha_vigencia: identificada.tasa.fecha,
+            fecha_vigencia: identificada.tasa.fecha.to_string(),
             fuente: identificada.tasa.fuente,
             orden_registro: identificada.orden_registro,
         })
@@ -88,7 +90,7 @@ pub fn consultar_patrimonio(
         .collect::<Vec<_>>();
 
     calcular_patrimonio(
-        &fecha_consulta,
+        &fecha_consulta.to_string(),
         &MonedaBaseProyeccion {
             codigo: codigo_base.to_string(),
             decimales: decimales_base,
@@ -103,7 +105,7 @@ pub fn consultar_patrimonio(
 
 fn reconstruir_cuentas(
     eventos: &[EventoLibro],
-    fecha_consulta: &str,
+    fecha_consulta: NaiveDate,
 ) -> Result<Vec<CuentaProyectada>, ErrorDominio> {
     let mut cuentas: Vec<CuentaProyectada> = Vec::new();
     let mut eventos_vistos = HashSet::new();
@@ -117,7 +119,7 @@ fn reconstruir_cuentas(
                 datos,
                 momento_registro,
                 ..
-            } if fecha_del_dia(momento_registro) <= fecha_consulta => {
+            } if momento_registro.date_naive() <= fecha_consulta => {
                 cuentas.push(CuentaProyectada {
                     cuenta: Cuenta {
                         id: datos.id_cuenta.clone(),
@@ -130,7 +132,7 @@ fn reconstruir_cuentas(
                 })
             }
             EventoLibro::MovimientoRegistrado { datos, .. }
-                if fecha_del_dia(&datos.fecha) <= fecha_consulta =>
+                if datos.fecha <= fecha_consulta =>
             {
                 let movimiento = Movimiento {
                     id: datos.id_movimiento.clone(),
@@ -146,7 +148,7 @@ fn reconstruir_cuentas(
                 aplicar_a_cuenta(&mut cuentas, &movimiento)?;
             }
             EventoLibro::MovimientoCorregido { datos, .. }
-                if fecha_del_dia(&datos.fecha) <= fecha_consulta =>
+                if datos.fecha <= fecha_consulta =>
             {
                 let movimiento = Movimiento {
                     id: datos.id_ajuste.clone(),
@@ -162,7 +164,7 @@ fn reconstruir_cuentas(
                 aplicar_a_cuenta(&mut cuentas, &movimiento)?;
             }
             EventoLibro::GastoDeGrupoAplicado { datos, .. }
-                if fecha_del_dia(&datos.fecha) <= fecha_consulta =>
+                if datos.fecha.date_naive() <= fecha_consulta =>
             {
                 let movimiento = Movimiento {
                     id: datos.id_movimiento.clone(),
@@ -170,7 +172,7 @@ fn reconstruir_cuentas(
                     tipo: TipoMovimiento::Gasto,
                     monto: datos.monto,
                     categoria: None,
-                    fecha: datos.fecha.clone(),
+                    fecha: datos.fecha.date_naive().clone(),
                     descripcion: format!("{} · {}", datos.nombre_grupo, datos.concepto),
                     id_movimiento_referenciado: None,
                     es_gasto_grupo: true,
@@ -203,9 +205,9 @@ fn aplicar_a_cuenta(
     Ok(())
 }
 
-fn fecha_del_dia(fecha: &str) -> &str {
-    fecha.get(..10).unwrap_or(fecha)
-}
+//fn fecha_del_dia(fecha: &str) -> &str {
+//    fecha.get(..10).unwrap_or(fecha)
+//}
 
 #[derive(Debug, Clone, Copy)]
 struct TasaSeleccionada<'a> {
@@ -462,40 +464,19 @@ fn validar_codigo_moneda(codigo: &str, campo: &str) -> Result<(), ErrorValidacio
 }
 
 fn validar_fecha(fecha: &str, campo: &str) -> Result<(), ErrorValidacionDto> {
-    let partes: Vec<_> = fecha.split('-').collect();
-    if partes.len() != 3 || partes[0].len() != 4 || partes[1].len() != 2 || partes[2].len() != 2 {
-        return Err(error_validacion(
-            campo,
-            "La fecha debe tener el formato YYYY-MM-DD.",
-        ));
-    }
-
-    let anio = partes[0]
-        .parse::<u32>()
-        .map_err(|_| error_validacion(campo, "El año de la fecha no es válido."))?;
-    let mes = partes[1]
-        .parse::<u32>()
-        .map_err(|_| error_validacion(campo, "El mes de la fecha no es válido."))?;
-    let dia = partes[2]
-        .parse::<u32>()
-        .map_err(|_| error_validacion(campo, "El día de la fecha no es válido."))?;
-
-    let dias_mes = match mes {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if es_bisiesto(anio) => 29,
-        2 => 28,
-        _ => 0,
-    };
-    if dia == 0 || dia > dias_mes {
-        return Err(error_validacion(campo, "La fecha indicada no existe."));
-    }
-    Ok(())
+    NaiveDate::parse_from_str(fecha, "%Y-%m-%d")
+        .map(|_| ())
+        .map_err(|_| {
+            error_validacion(
+                campo,
+                "La fecha debe tener el formato YYYY-MM-DD y ser válida.",
+            )
+        })
 }
 
-fn es_bisiesto(anio: u32) -> bool {
-    anio.is_multiple_of(400) || (anio.is_multiple_of(4) && !anio.is_multiple_of(100))
-}
+//fn es_bisiesto(anio: u32) -> bool {
+//    anio.is_multiple_of(400) || (anio.is_multiple_of(4) && !anio.is_multiple_of(100))
+//}
 
 fn formatear_decimal(valor: Decimal, decimales: u32) -> String {
     let texto = valor.to_string();
@@ -519,6 +500,8 @@ fn error_validacion(campo: &str, mensaje: &str) -> ErrorValidacionDto {
 
 #[cfg(test)]
 mod tests {
+    use chrono::{DateTime, TimeZone, Utc};
+
     use super::*;
     use crate::aplicacion::puertos::Reloj;
     use crate::dominio::cuenta::TipoCuenta;
@@ -530,20 +513,41 @@ mod tests {
     use crate::dominio::movimiento::TipoMovimiento;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
 
-    struct RelojFijo(&'static str);
+    struct RelojFijo(DateTime<Utc>);
     impl Reloj for RelojFijo {
-        fn ahora(&self) -> String {
-            self.0.to_string()
+        fn ahora(&self) -> DateTime<Utc> {
+            self.0
         }
+    }
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32,
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+            .single()
+            .unwrap()
     }
 
     #[test]
     fn saldos_convergen_sin_importar_el_orden_de_llegada_de_eventos() {
-        let reloj = RelojFijo("2026-10-20T12:00:00Z");
+        let reloj = RelojFijo(
+            Utc.with_ymd_and_hms(2026, 10, 20, 12, 0, 0)
+                .single()
+                .unwrap(),
+        );
 
         let ev_cuenta = EventoLibro::nuevo_cuenta_creada(
             "evt-1",
-            "2026-10-10T08:00:00Z",
+            instante(2026, 10, 10, 8, 0, 0),
             "disp-a",
             DatosCuentaCreada {
                 id_cuenta: "cta-1".into(),
@@ -555,7 +559,7 @@ mod tests {
         );
         let ev_ingreso = EventoLibro::nuevo_movimiento_registrado(
             "evt-2",
-            "2026-10-11T09:00:00Z",
+            instante(2026, 10, 11, 9, 0, 0),
             "disp-b",
             DatosMovimientoRegistrado {
                 id_movimiento: "mov-1".into(),
@@ -563,13 +567,13 @@ mod tests {
                 tipo: TipoMovimiento::Ingreso,
                 monto: Monto::new(Decimal::new(50000, 2), CodigoMoneda::USD),
                 categoria: None,
-                fecha: "2026-10-11".into(),
+                fecha: fecha(2026, 10, 11),
                 descripcion: "Ingreso".into(),
             },
         );
         let ev_ajuste = EventoLibro::nuevo_movimiento_corregido(
             "evt-3",
-            "2026-10-12T10:00:00Z",
+            instante(2026, 10, 12, 10, 0, 0),
             "disp-a",
             DatosMovimientoCorregido {
                 id_ajuste: "aju-1".into(),
@@ -578,7 +582,7 @@ mod tests {
                 monto_original: Monto::new(Decimal::new(50000, 2), CodigoMoneda::USD),
                 monto_nuevo: Monto::new(Decimal::new(35000, 2), CodigoMoneda::USD),
                 monto_ajuste: Monto::new(Decimal::new(-15000, 2), CodigoMoneda::USD),
-                fecha: "2026-10-12".into(),
+                fecha: fecha(2026, 10, 12),
                 descripcion: "Corrección".into(),
             },
         );

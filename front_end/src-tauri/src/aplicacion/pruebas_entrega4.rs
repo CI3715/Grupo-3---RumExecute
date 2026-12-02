@@ -9,11 +9,12 @@ use super::registrar_tasa::registrar_tasa;
 use crate::dominio::evento::EventoLibro;
 use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
 use std::cell::Cell;
+use chrono::{DateTime, TimeZone, Utc};
 
-struct RelojAjustable(Cell<&'static str>);
+struct RelojAjustable(Cell<DateTime<Utc>>);
 impl Reloj for RelojAjustable {
-    fn ahora(&self) -> String {
-        self.0.get().to_string()
+    fn ahora(&self) -> DateTime<Utc> {
+        self.0.get()
     }
 }
 
@@ -40,12 +41,12 @@ impl Mundo {
         Mundo {
             repo: RepositorioLibroEnMemoria::nuevo(),
             ids: Ids(0),
-            reloj: RelojAjustable(Cell::new("2026-10-01T12:00:00Z")),
+            reloj: RelojAjustable(Cell::new(instante(2026, 10, 1, 12, 0, 0))),
         }
     }
 
     fn hoy_es_diciembre(&self) {
-        self.reloj.0.set("2026-12-01T12:00:00Z");
+        self.reloj.0.set(instante(2026, 12, 1, 12, 0, 0));
     }
 
     fn cuenta(&mut self, nombre: &str, tipo: &str, moneda: &str, saldo: &str) {
@@ -88,6 +89,19 @@ impl Mundo {
         };
         consultar_patrimonio(&self.repo, &self.reloj, e).unwrap()
     }
+}
+
+fn instante(
+    anio: i32,
+    mes: u32,
+    dia: u32,
+    hora: u32,
+    minuto: u32,
+    segundo: u32,
+) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+        .single()
+        .unwrap()
 }
 
 /// Escenario oficial de la Sección 2.3 (RF-CAM-03, RF-CAM-04)

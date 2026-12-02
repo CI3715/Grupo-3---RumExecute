@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AsignarCuentaGrupoEntrada {
@@ -21,7 +22,7 @@ pub trait RepositorioAsignacionCuenta: Send + Sync {
         grupo_id: &str,
         cuenta_id: &str,
         moneda: &str,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<usize, String>;
 }
@@ -38,7 +39,7 @@ impl<'a> AsignarCuentaGrupo<'a> {
     pub fn ejecutar(
         &mut self,
         entrada: AsignarCuentaGrupoEntrada,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<ResultadoAsignarCuentaDto, String> {
         if entrada.grupo_id.trim().is_empty() {
@@ -75,6 +76,7 @@ impl<'a> AsignarCuentaGrupo<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     struct MockRepoAsignacion {
         asignaciones: Vec<(String, String)>,
@@ -86,7 +88,7 @@ mod tests {
             grupo_id: &str,
             cuenta_id: &str,
             _moneda: &str,
-            _momento: &str,
+            _momento: DateTime<Utc>,
             _disp: &str,
         ) -> Result<usize, String> {
             self.asignaciones.push((grupo_id.into(), cuenta_id.into()));
@@ -106,7 +108,9 @@ mod tests {
                 moneda_cuenta: "VES".into(),
                 moneda_grupo: "USD".into(),
             },
-            "2026-11-22T10:00:00Z",
+            Utc.with_ymd_and_hms(2026, 11, 22, 10, 0, 0)
+                .single()
+                .unwrap(),
             "app-desktop",
         );
 
@@ -127,7 +131,9 @@ mod tests {
                 moneda_cuenta: "USD".into(),
                 moneda_grupo: "USD".into(),
             },
-            "2026-11-22T10:00:00Z",
+            Utc.with_ymd_and_hms(2026, 11, 22, 10, 0, 0)
+                .single()
+                .unwrap(),
             "app-desktop",
         ).unwrap();
 

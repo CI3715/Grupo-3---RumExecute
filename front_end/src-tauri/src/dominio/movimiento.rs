@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use super::categoria::{
     catalogo_categorias, validar_categoria_para_tipo_en, Categoria, TipoCategoria,
@@ -38,7 +39,7 @@ pub struct Movimiento {
     pub tipo: TipoMovimiento,
     pub monto: Monto,
     pub categoria: Option<Categoria>,
-    pub fecha: String,
+    pub fecha: NaiveDate,
     pub descripcion: String,
     /// Presente si es un Ajuste (INV-04), referencia al movimiento original.
     pub id_movimiento_referenciado: Option<String>,
@@ -53,9 +54,9 @@ impl Movimiento {
         cuenta: &Cuenta,
         monto: Monto,
         categoria_nombre_o_id: &str,
-        fecha: &str,
+        fecha: NaiveDate,
         descripcion: impl Into<String>,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
     ) -> Result<Self, ErrorDominio> {
         Self::nuevo_gasto_con_catalogo(
             id,
@@ -76,9 +77,9 @@ impl Movimiento {
         cuenta: &Cuenta,
         monto: Monto,
         categoria_nombre_o_id: &str,
-        fecha: &str,
+        fecha: NaiveDate,
         descripcion: impl Into<String>,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
         catalogo: &[Categoria],
     ) -> Result<Self, ErrorDominio> {
         validar_monto_movimiento(&monto, cuenta.moneda)?;
@@ -92,7 +93,7 @@ impl Movimiento {
             tipo: TipoMovimiento::Gasto,
             monto,
             categoria: Some(categoria),
-            fecha: fecha.trim().to_string(),
+            fecha: fecha,
             descripcion: descripcion.into().trim().to_string(),
             id_movimiento_referenciado: None,
             es_gasto_grupo: false,
@@ -105,9 +106,9 @@ impl Movimiento {
         cuenta: &Cuenta,
         monto: Monto,
         categoria_nombre_o_id: &str,
-        fecha: &str,
+        fecha: NaiveDate,
         descripcion: impl Into<String>,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
     ) -> Result<Self, ErrorDominio> {
         Self::nuevo_ingreso_con_catalogo(
             id,
@@ -128,9 +129,9 @@ impl Movimiento {
         cuenta: &Cuenta,
         monto: Monto,
         categoria_nombre_o_id: &str,
-        fecha: &str,
+        fecha: NaiveDate,
         descripcion: impl Into<String>,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
         catalogo: &[Categoria],
     ) -> Result<Self, ErrorDominio> {
         validar_monto_movimiento(&monto, cuenta.moneda)?;
@@ -147,7 +148,7 @@ impl Movimiento {
             tipo: TipoMovimiento::Ingreso,
             monto,
             categoria: Some(categoria),
-            fecha: fecha.trim().to_string(),
+            fecha: fecha,
             descripcion: descripcion.into().trim().to_string(),
             id_movimiento_referenciado: None,
             es_gasto_grupo: false,
@@ -163,9 +164,9 @@ impl Movimiento {
         cuenta: &Cuenta,
         monto_ajuste: Monto,
         id_movimiento_original: impl Into<String>,
-        fecha: &str,
+        fecha: NaiveDate,
         descripcion: impl Into<String>,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
     ) -> Result<Self, ErrorDominio> {
         let id_original = id_movimiento_original.into().trim().to_string();
         if id_original.is_empty() {
@@ -201,7 +202,7 @@ impl Movimiento {
             tipo: TipoMovimiento::Ajuste,
             monto: monto_ajuste,
             categoria: None,
-            fecha: fecha.trim().to_string(),
+            fecha: fecha,
             descripcion: descripcion.into().trim().to_string(),
             id_movimiento_referenciado: Some(id_original),
             es_gasto_grupo: false,
@@ -216,7 +217,7 @@ impl Movimiento {
         monto: Monto,
         nombre_grupo: &str,
         concepto: &str,
-        fecha: &str,
+        fecha: NaiveDate,
     ) -> Self {
         Self {
             id: id.into(),
@@ -224,7 +225,7 @@ impl Movimiento {
             tipo: TipoMovimiento::Gasto,
             monto,
             categoria: None,
-            fecha: fecha.trim().to_string(),
+            fecha: fecha,
             descripcion: format!("{} · {}", nombre_grupo.trim(), concepto.trim()),
             id_movimiento_referenciado: None,
             es_gasto_grupo: true,
@@ -239,9 +240,9 @@ impl Movimiento {
         cuenta: &Cuenta,
         movimiento_original: &Movimiento,
         monto_correcto: &Monto,
-        fecha: &str,
+        fecha: NaiveDate,
         descripcion: impl Into<String>,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
     ) -> Result<Self, ErrorDominio> {
         let monto_ajuste = calcular_diferencia_ajuste(movimiento_original, monto_correcto)?;
         Self::nuevo_ajuste(
@@ -289,98 +290,17 @@ pub fn validar_monto_movimiento(
     Ok(())
 }
 
-fn extraer_componentes_fecha(s: &str) -> Result<(u32, u32, u32, &str), ErrorDominio> {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return Err(ErrorDominio::fecha_invalida(
-            "La fecha del movimiento no puede estar vacía.",
-        ));
-    }
-
-    let ymd_part = trimmed
-        .split(|c: char| c == 'T' || c.is_whitespace())
-        .next()
-        .unwrap_or(trimmed);
-
-    if ymd_part.len() != 10 {
-        return Err(ErrorDominio::fecha_invalida(
-            "La fecha del movimiento debe tener el formato YYYY-MM-DD.",
-        ));
-    }
-
-    let partes: Vec<&str> = ymd_part.split('-').collect();
-    if partes.len() != 3 || partes[0].len() != 4 || partes[1].len() != 2 || partes[2].len() != 2 {
-        return Err(ErrorDominio::fecha_invalida(
-            "La fecha del movimiento debe tener el formato YYYY-MM-DD.",
-        ));
-    }
-
-    let anio: u32 = partes[0]
-        .parse()
-        .map_err(|_| ErrorDominio::fecha_invalida("Año inválido en la fecha del movimiento."))?;
-    let mes: u32 = partes[1]
-        .parse()
-        .map_err(|_| ErrorDominio::fecha_invalida("Mes inválido en la fecha del movimiento."))?;
-    let dia: u32 = partes[2]
-        .parse()
-        .map_err(|_| ErrorDominio::fecha_invalida("Día inválido en la fecha del movimiento."))?;
-
-    if !(1..=12).contains(&mes) {
-        return Err(ErrorDominio::fecha_invalida(
-            "El mes en la fecha debe estar entre 01 y 12.",
-        ));
-    }
-
-    let dias_en_mes = match mes {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            let es_bisiesto =
-                (anio.is_multiple_of(4) && !anio.is_multiple_of(100)) || anio.is_multiple_of(400);
-            if es_bisiesto {
-                29
-            } else {
-                28
-            }
-        }
-        _ => unreachable!(),
-    };
-
-    if dia < 1 || dia > dias_en_mes {
-        return Err(ErrorDominio::fecha_invalida(format!(
-            "El día {:02} no es válido para el mes {:02} del año {:04}.",
-            dia, mes, anio
-        )));
-    }
-
-    Ok((anio, mes, dia, ymd_part))
-}
-
 /// Valida que una fecha dada (en formato YYYY-MM-DD o ISO-8601) no sea futura respecto al momento actual UTC.
 ///
 /// Si la fecha es futura o tiene un formato no válido, retorna `ErrorDominio` con `campo: "fecha"`.
-pub fn validar_fecha_no_futura(fecha: &str, momento_actual_utc: &str) -> Result<(), ErrorDominio> {
-    let (f_anio, f_mes, f_dia, f_ymd) = extraer_componentes_fecha(fecha)?;
-    let (act_anio, act_mes, act_dia, act_ymd) = extraer_componentes_fecha(momento_actual_utc)?;
-
-    if (f_anio, f_mes, f_dia) > (act_anio, act_mes, act_dia) {
-        return Err(ErrorDominio::fecha_invalida(format!(
-            "La fecha '{}' es futura respecto a la fecha actual del sistema ('{}').",
-            f_ymd, act_ymd
-        )));
-    }
-
-    let f_trim = fecha.trim();
-    let act_trim = momento_actual_utc.trim();
-    if (f_anio, f_mes, f_dia) == (act_anio, act_mes, act_dia)
-        && f_trim.contains('T')
-        && act_trim.contains('T')
-        && f_trim > act_trim
-    {
-        return Err(ErrorDominio::fecha_invalida(format!(
-            "El momento '{}' es posterior al momento actual del sistema ('{}').",
-            f_trim, act_trim
-        )));
+pub fn validar_fecha_no_futura(
+    fecha: NaiveDate,
+    momento_actual_utc: DateTime<Utc>,
+)-> Result<(), ErrorDominio> {
+    if fecha > momento_actual_utc.date_naive() {
+        return Err(ErrorDominio::fecha_invalida(
+            "La fecha del movimiento es futura.",
+        ));
     }
 
     Ok(())
@@ -489,6 +409,7 @@ mod tests {
     use super::*;
     use crate::dominio::cuenta::TipoCuenta;
     use rust_decimal::Decimal;
+    use chrono::TimeZone;
 
     fn cuenta_ejemplo(moneda: CodigoMoneda) -> Cuenta {
         Cuenta {
@@ -500,18 +421,33 @@ mod tests {
         }
     }
 
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo).single().unwrap()
+    }
+
     #[test]
     fn test_creacion_gasto_valido() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
         let monto = Monto::new(Decimal::new(4550, 2), CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0 ,0);
 
         let gasto = Movimiento::nuevo_gasto(
             "mov_1",
             &cuenta,
             monto,
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Almuerzo",
             hoy,
         )
@@ -528,14 +464,14 @@ mod tests {
     fn test_creacion_ingreso_valido() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::VES);
         let monto = Monto::new(Decimal::new(500000, 2), CodigoMoneda::VES);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         let ingreso = Movimiento::nuevo_ingreso(
             "mov_2",
             &cuenta,
             monto,
             "Salario",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Nómina quincenal",
             hoy,
         )
@@ -553,7 +489,7 @@ mod tests {
     #[test]
     fn test_rechaza_monto_cero_o_negativo_indicando_campo_monto() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         // Monto cero
         let monto_cero = Monto::new(Decimal::ZERO, CodigoMoneda::USD);
@@ -562,7 +498,7 @@ mod tests {
             &cuenta,
             monto_cero,
             "Transporte",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Metro",
             hoy,
         )
@@ -577,7 +513,7 @@ mod tests {
             &cuenta,
             monto_negativo,
             "Ventas",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Venta",
             hoy,
         )
@@ -588,7 +524,7 @@ mod tests {
     #[test]
     fn test_rechaza_monto_con_decimales_excesivos_indicando_campo_monto() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         // USD admite 2 decimales, pasamos 3
         let monto_3_dec = Monto::new(Decimal::new(25125, 3), CodigoMoneda::USD);
@@ -597,7 +533,7 @@ mod tests {
             &cuenta,
             monto_3_dec,
             "Servicios",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Luz",
             hoy,
         )
@@ -610,7 +546,7 @@ mod tests {
     #[test]
     fn test_rechaza_moneda_distinta_a_la_de_la_cuenta() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         let monto_ves = Monto::new(Decimal::new(10000, 2), CodigoMoneda::VES);
         let err = Movimiento::nuevo_gasto(
@@ -618,7 +554,7 @@ mod tests {
             &cuenta,
             monto_ves,
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Comida",
             hoy,
         )
@@ -634,11 +570,11 @@ mod tests {
     fn test_rechaza_fecha_futura_indicando_campo_fecha() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
         let monto = Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         // Fecha del día de mañana
         let err =
-            Movimiento::nuevo_gasto("m1", &cuenta, monto, "Salud", "2026-10-21", "Farmacia", hoy)
+            Movimiento::nuevo_gasto("m1", &cuenta, monto, "Salud", fecha(2026, 10, 21), "Farmacia", hoy)
                 .expect_err("Debe rechazar fecha futura");
 
         assert_eq!(err.campo, "fecha");
@@ -649,14 +585,14 @@ mod tests {
     fn test_rechaza_ingreso_con_fecha_futura_indicando_campo_fecha() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
         let monto = Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         let err = Movimiento::nuevo_ingreso(
             "m_futuro",
             &cuenta,
             monto,
             "Salario",
-            "2026-10-21",
+            fecha(2026, 10, 21),
             "Nómina futura",
             hoy,
         )
@@ -666,54 +602,56 @@ mod tests {
         assert!(err.mensaje.contains("es futura"));
     }
 
-    #[test]
-    fn test_rechaza_ingreso_con_formato_de_fecha_invalido() {
-        let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let monto = Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
-
-        let err_vacia = Movimiento::nuevo_ingreso(
-            "m_vacia",
-            &cuenta,
-            monto,
-            "Salario",
-            "   ",
-            "Fecha vacía",
-            hoy,
-        )
-        .expect_err("Debe rechazar fecha vacía");
-        assert_eq!(err_vacia.campo, "fecha");
-
-        let err_slash = Movimiento::nuevo_ingreso(
-            "m_slash",
-            &cuenta,
-            monto,
-            "Salario",
-            "2026/10/20",
-            "Formato incorrecto",
-            hoy,
-        )
-        .expect_err("Debe rechazar fecha con /");
-        assert_eq!(err_slash.campo, "fecha");
-
-        let err_dia_invalido = Movimiento::nuevo_ingreso(
-            "m_dia",
-            &cuenta,
-            monto,
-            "Salario",
-            "2026-02-30",
-            "Día no existente",
-            hoy,
-        )
-        .expect_err("Debe rechazar día inválido para el mes");
-        assert_eq!(err_dia_invalido.campo, "fecha");
-    }
+    // Ya no hace falta este test. Que arrecho el montón de cosas que agregaba el tener fechas
+    // como strings
+    //#[test]
+    //fn test_rechaza_ingreso_con_formato_de_fecha_invalido() {
+    //    let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
+    //    let monto = Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD);
+    //    let hoy = instante(2026, 10, 20, 12, 0, 0);
+//
+    //    let err_vacia = Movimiento::nuevo_ingreso(
+    //        "m_vacia",
+    //        &cuenta,
+    //        monto,
+    //        "Salario",
+    //        "   ",
+    //        "Fecha vacía",
+    //        hoy,
+    //    )
+    //    .expect_err("Debe rechazar fecha vacía");
+    //    assert_eq!(err_vacia.campo, "fecha");
+//
+    //    let err_slash = Movimiento::nuevo_ingreso(
+    //        "m_slash",
+    //        &cuenta,
+    //        monto,
+    //        "Salario",
+    //        "2026/10/20",
+    //        "Formato incorrecto",
+    //        hoy,
+    //    )
+    //    .expect_err("Debe rechazar fecha con /");
+    //    assert_eq!(err_slash.campo, "fecha");
+//
+    //    let err_dia_invalido = Movimiento::nuevo_ingreso(
+    //        "m_dia",
+    //        &cuenta,
+    //        monto,
+    //        "Salario",
+    //        "2026-02-30",
+    //        "Día no existente",
+    //        hoy,
+    //    )
+    //    .expect_err("Debe rechazar día inválido para el mes");
+    //    assert_eq!(err_dia_invalido.campo, "fecha");
+    //}
 
     #[test]
     fn test_rechaza_categoria_de_tipo_equivocado_o_inexistente() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
         let monto = Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         // Usar categoría de Ingreso en un Gasto
         let err_tipo = Movimiento::nuevo_gasto(
@@ -721,7 +659,7 @@ mod tests {
             &cuenta,
             monto,
             "Salario",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Alquiler",
             hoy,
         )
@@ -734,7 +672,7 @@ mod tests {
             &cuenta,
             monto,
             "Inversiones Cripto",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Ganancia",
             hoy,
         )
@@ -745,7 +683,7 @@ mod tests {
     #[test]
     fn test_creacion_ajuste_valido() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         // Un ajuste puede tener cantidad positiva o negativa según compense
         let monto_ajuste = Monto::new(Decimal::new(-45000, 2), CodigoMoneda::USD);
@@ -755,7 +693,7 @@ mod tests {
             &cuenta,
             monto_ajuste,
             "mov_original_500",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Corrección de monto anotado por 500",
             hoy,
         )
@@ -772,7 +710,7 @@ mod tests {
     #[test]
     fn test_ajuste_sin_movimiento_referenciado_falla() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
         let monto_ajuste = Monto::new(Decimal::new(-45000, 2), CodigoMoneda::USD);
 
         let err = Movimiento::nuevo_ajuste(
@@ -780,7 +718,7 @@ mod tests {
             &cuenta,
             monto_ajuste,
             "   ",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Sin id original",
             hoy,
         )
@@ -794,7 +732,7 @@ mod tests {
         // Ejemplo Sección 2.2 de la Especificación:
         // Saldo inicial: 1800. Gasto anotado por 500, corregido a 50 -> saldo final 1.750.
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
         let saldo_inicial = Monto::new(Decimal::new(180000, 2), CodigoMoneda::USD); // 1800.00
 
         // 1. Registro del gasto original por 500
@@ -803,7 +741,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::new(50000, 2), CodigoMoneda::USD),
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Cena",
             hoy,
         )
@@ -820,7 +758,7 @@ mod tests {
             &cuenta,
             &gasto_500,
             &monto_correcto,
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Corrección de gasto anotado por 500 a 50",
             hoy,
         )
@@ -842,13 +780,13 @@ mod tests {
     fn test_compensacion_gasto_anotado_de_menos() {
         // Gasto anotado por 50, valor real era 500 -> ajuste debe restar -450
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
         let gasto_50 = Movimiento::nuevo_gasto(
             "g1",
             &cuenta,
             Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD),
             "Transporte",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Taxi",
             hoy,
         )
@@ -862,7 +800,7 @@ mod tests {
     #[test]
     fn test_compensacion_ingreso_anotado_de_menos_y_de_mas() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
 
         // Caso 1: Ingreso anotado por 100, correcto es 150 -> ajuste debe sumar +50
         let ingreso_100 = Movimiento::nuevo_ingreso(
@@ -870,7 +808,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::new(10000, 2), CodigoMoneda::USD),
             "Ventas",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Venta menor",
             hoy,
         )
@@ -886,7 +824,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::new(20000, 2), CodigoMoneda::USD),
             "Regalos",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Regalo",
             hoy,
         )
@@ -900,13 +838,13 @@ mod tests {
     #[test]
     fn test_calcular_ajuste_rechaza_mismo_monto_o_monto_invalido() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
         let gasto = Movimiento::nuevo_gasto(
             "g1",
             &cuenta,
             Monto::new(Decimal::new(5000, 2), CodigoMoneda::USD),
             "Servicios",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Internet",
             hoy,
         )
@@ -938,13 +876,13 @@ mod tests {
     #[test]
     fn test_rechaza_corregir_un_ajuste() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
         let ajuste = Movimiento::nuevo_ajuste(
             "aj1",
             &cuenta,
             Monto::new(Decimal::new(1000, 2), CodigoMoneda::USD),
             "mov_orig",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Ajuste",
             hoy,
         )
@@ -962,7 +900,7 @@ mod tests {
     #[test]
     fn test_criterio_2_todos_los_datos_invalidos_indican_campo_exacto_sin_trazas_tecnicas() {
         let cuenta = cuenta_ejemplo(CodigoMoneda::USD);
-        let hoy = "2026-10-20T12:00:00.000Z";
+        let hoy = instante(2026, 10, 20, 12, 0, 0);
         let monto_valido = Monto::new(Decimal::new(1000, 2), CodigoMoneda::USD);
 
         // 1. Monto cero -> campo "monto"
@@ -971,7 +909,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::ZERO, CodigoMoneda::USD),
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Desc",
             hoy,
         )
@@ -985,7 +923,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::new(-500, 2), CodigoMoneda::USD),
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Desc",
             hoy,
         )
@@ -998,7 +936,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::new(10125, 3), CodigoMoneda::USD),
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Desc",
             hoy,
         )
@@ -1011,7 +949,7 @@ mod tests {
             &cuenta,
             monto_valido,
             "Salario",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Desc",
             hoy,
         )
@@ -1024,7 +962,7 @@ mod tests {
             &cuenta,
             monto_valido,
             "InexistenteXYZ",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Desc",
             hoy,
         )
@@ -1037,38 +975,41 @@ mod tests {
             &cuenta,
             monto_valido,
             "Alimentación",
-            "2026-10-21",
+            fecha(2026, 10, 21),
             "Desc",
             hoy,
         )
         .unwrap_err();
         assert_eq!(e6.campo, "fecha");
 
+        // Este test solía tener sentido, pero ya nope
         // 7. Fecha futura (mismo día con hora posterior en UTC) -> campo "fecha"
-        let e7 = Movimiento::nuevo_gasto(
-            "m7",
-            &cuenta,
-            monto_valido,
-            "Alimentación",
-            "2026-10-20T15:00:00.000Z",
-            "Desc",
-            hoy,
-        )
-        .unwrap_err();
-        assert_eq!(e7.campo, "fecha");
+        //let e7 = Movimiento::nuevo_gasto(
+        //    "m7",
+        //    &cuenta,
+        //    monto_valido,
+        //    "Alimentación",
+        //    "2026-10-20T15:00:00.000Z",
+        //    "Desc",
+        //    hoy,
+        //)
+        //.unwrap_err();
+        //assert_eq!(e7.campo, "fecha");
 
+        // Este tampoco tiene sentido ya. Qué ladilla los 857 tests de este archivo, lo peor
+        // del dominio con diferencia
         // 8. Fecha con formato inválido o vacía -> campo "fecha"
-        let e8 = Movimiento::nuevo_gasto(
-            "m8",
-            &cuenta,
-            monto_valido,
-            "Alimentación",
-            "fecha-invalida",
-            "Desc",
-            hoy,
-        )
-        .unwrap_err();
-        assert_eq!(e8.campo, "fecha");
+        //let e8 = Movimiento::nuevo_gasto(
+        //    "m8",
+        //    &cuenta,
+        //    monto_valido,
+        //    "Alimentación",
+        //    "fecha-invalida",
+        //    "Desc",
+        //    hoy,
+        //)
+        //.unwrap_err();
+        //assert_eq!(e8.campo, "fecha");
 
         // 9. Moneda de movimiento distinta a la de la cuenta -> campo "moneda"
         let e9 = Movimiento::nuevo_gasto(
@@ -1076,7 +1017,7 @@ mod tests {
             &cuenta,
             Monto::new(Decimal::new(1000, 2), CodigoMoneda::VES),
             "Alimentación",
-            "2026-10-20",
+            fecha(2026, 10, 20),
             "Desc",
             hoy,
         )
@@ -1127,7 +1068,7 @@ mod tests {
             monto,
             "Viaje",
             "Hotel",
-            "2026-11-22",
+            fecha(2026, 11, 12),
         );
     
         assert_eq!(movimiento.tipo, TipoMovimiento::Gasto);
@@ -1150,7 +1091,7 @@ mod tests {
             Monto::new(Decimal::new(3334, 2), CodigoMoneda::USD),
             "Viaje",
             "Hotel",
-            "2026-11-22",
+            fecha(2026, 11, 12),
         );
     
         let resultado = aplicar_movimiento_a_saldo(&saldo, &gasto).unwrap();
@@ -1171,7 +1112,7 @@ mod tests {
             Monto::new(Decimal::new(3334, 2), CodigoMoneda::USD),
             "Viaje",
             "Hotel",
-            "2026-11-22",
+            fecha(2026, 11, 12),
         );
     
         let monto_correcto = Monto::new(
@@ -1195,9 +1136,9 @@ mod tests {
             &cuenta,
             &gasto,
             &monto_correcto,
-            "2026-11-22",
+            fecha(2026, 11, 12),
             "Corrección de gasto de grupo",
-            "2026-11-22T15:00:00Z",
+            instante(2026, 11, 12, 15, 0, 0),
         );
     
         assert!(resultado.is_err());
@@ -1212,7 +1153,7 @@ mod tests {
             Monto::new(Decimal::new(1000, 2), CodigoMoneda::USD),
             "Viaje",
             "Comida",
-            "2026-11-22",
+            fecha(2026, 11, 12),
         );
     
         let json = serde_json::to_string(&gasto).unwrap();

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::str::FromStr;
+use chrono::{DateTime, Utc};
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use rust_decimal::Decimal;
@@ -98,6 +99,20 @@ pub struct EstadoSincronizacionPersonal {
     pub dispositivo_id: String,
     pub destino: Option<DestinoSincronizacion>,
     pub fecha_ultima_sincronizacion: Option<String>,
+}
+
+// ============================================================================
+// Función Auxiliar
+// ============================================================================
+
+fn parsear_instante_utc(valor: &str) -> Result<DateTime<Utc>, ErrorRepositorio> {
+    DateTime::parse_from_rfc3339(valor.trim())
+        .map(|fecha| fecha.with_timezone(&Utc))
+        .map_err(|error| {
+            ErrorRepositorio(format!(
+                "No se pudo interpretar el instante UTC '{valor}': {error}"
+            ))
+        })
 }
 
 // ============================================================================
@@ -341,13 +356,18 @@ impl RepositorioLibroSqlite {
         grupo_id: &str,
         cuenta_id: &str,
         moneda: &str,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<usize, ErrorRepositorio> {
         let tx = self
             .conexion
             .transaction()
             .map_err(|e| ErrorRepositorio(format!("Error iniciando transacción SQLite: {e}")))?;
+
+        let momento_texto = momento_actual.to_rfc3339_opts(
+            chrono::SecondsFormat::AutoSi,
+            true,
+        );
 
         // Guardar la asignación de cuenta por grupo
         tx.execute(
@@ -357,7 +377,7 @@ impl RepositorioLibroSqlite {
                 cuenta_id_personal = excluded.cuenta_id_personal,
                 moneda = excluded.moneda,
                 actualizado_en = excluded.actualizado_en",
-            params![grupo_id, cuenta_id, moneda, momento_actual],
+            params![grupo_id, cuenta_id, moneda, &momento_texto],
         )
         .map_err(|e| ErrorRepositorio(format!("Error guardando cuenta de grupo: {e}")))?;
 
@@ -410,7 +430,7 @@ impl RepositorioLibroSqlite {
                     gasto_id,
                     concepto,
                     monto: monto_obj,
-                    fecha,
+                    fecha: parsear_instante_utc(&fecha)?,
                 };
 
                 let ev_libro = EventoLibro::nuevo_gasto_de_grupo_aplicado(
@@ -429,7 +449,10 @@ impl RepositorioLibroSqlite {
                     params![
                         ev_libro.id(),
                         ev_libro.tipo(),
-                        ev_libro.momento_registro(),
+                        ev_libro.momento_registro().to_rfc3339_opts(
+                            chrono::SecondsFormat::AutoSi,
+                            true,
+                        ),
                         ev_libro.dispositivo_origen(),
                         json
                     ],
@@ -439,7 +462,7 @@ impl RepositorioLibroSqlite {
                 tx.execute(
                     "INSERT INTO local_eventos_servidor_aplicados (id_evento_servidor, evento_libro_id, aplicado_en)
                      VALUES (?1, ?2, ?3)",
-                    params![id_ev_servidor, id_evento_local, momento_actual],
+                    params![id_ev_servidor, id_evento_local, &momento_texto],
                 )
                 .map_err(|e| ErrorRepositorio(format!("Error registrando evento servidor: {e}")))?;
 
@@ -572,13 +595,18 @@ impl RepositorioLibroSqlite {
         &mut self,
         eventos_servidor: &[EventoServidorRecibido],
         nuevo_cursor: i64,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<ResultadoSincronizacionLocal, ErrorRepositorio> {
         let tx = self
             .conexion
             .transaction()
             .map_err(|e| ErrorRepositorio(format!("Error iniciando transacción SQLite: {e}")))?;
+
+        let momento_texto = momento_actual.to_rfc3339_opts(
+            chrono::SecondsFormat::AutoSi,
+            true,
+        );
 
         let mut eventos_aplicados = 0;
         let mut partes_pendientes = 0;
@@ -626,7 +654,7 @@ impl RepositorioLibroSqlite {
                         gasto_id: ev.gasto_id.clone(),
                         concepto: ev.concepto.clone(),
                         monto: monto_obj,
-                        fecha: ev.fecha.clone(),
+                        fecha: parsear_instante_utc(&ev.fecha)?,
                     };
 
                     let ev_libro = EventoLibro::nuevo_gasto_de_grupo_aplicado(
@@ -646,7 +674,10 @@ impl RepositorioLibroSqlite {
                         params![
                             ev_libro.id(),
                             ev_libro.tipo(),
-                            ev_libro.momento_registro(),
+                            ev_libro.momento_registro().to_rfc3339_opts(
+                                chrono::SecondsFormat::AutoSi,
+                                true,
+                            ),
                             ev_libro.dispositivo_origen(),
                             json
                         ],
@@ -656,7 +687,7 @@ impl RepositorioLibroSqlite {
                     tx.execute(
                         "INSERT INTO local_eventos_servidor_aplicados (id_evento_servidor, evento_libro_id, aplicado_en)
                          VALUES (?1, ?2, ?3)",
-                        params![ev.id, ev_libro.id(), momento_actual],
+                        params![ev.id, ev_libro.id(), &momento_texto],
                     )
                     .map_err(|e| ErrorRepositorio(format!("Error registrando evento servidor: {e}")))?;
                     
@@ -691,7 +722,7 @@ impl RepositorioLibroSqlite {
                     ev.moneda,
                     ev.fecha,
                     incluye_redondeo_int,
-                    momento_actual
+                    &momento_texto
                 ],
             )
             .map_err(|e| ErrorRepositorio(format!("Error guardando parte pendiente: {e}")))?;
@@ -702,7 +733,7 @@ impl RepositorioLibroSqlite {
         // Actualizar el cursor dentro de la MISMA transacción atómica (INV-14)
         tx.execute(
             "UPDATE local_sincronizacion_cursor SET ultimo_cursor = ?1, fecha_ultima_sincronizacion = ?2 WHERE id = 1",
-            params![nuevo_cursor, momento_actual],
+            params![nuevo_cursor, &momento_texto],
         )
         .map_err(|e| ErrorRepositorio(format!("Error actualizando cursor SQLite: {e}")))?;
 
@@ -836,7 +867,10 @@ impl RepositorioLibro for RepositorioLibroSqlite {
                 params![
                     evento.id(),
                     evento.tipo(),
-                    evento.momento_registro(),
+                    evento.momento_registro().to_rfc3339_opts(
+                        chrono::SecondsFormat::AutoSi,
+                        true,
+                    ),
                     evento.dispositivo_origen(),
                     evento_json,
                 ],
@@ -917,7 +951,10 @@ impl RepositorioLibroSincronizable for RepositorioLibroSqlite {
                 params![
                     evento.id(),
                     evento.tipo(),
-                    evento.momento_registro(),
+                    evento.momento_registro().to_rfc3339_opts(
+                        chrono::SecondsFormat::AutoSi,
+                        true,
+                    ),
                     evento.dispositivo_origen(),
                     json,
                 ],
@@ -983,7 +1020,7 @@ impl RepositorioLibroSincronizable for RepositorioLibroSqlite {
         id_lote: &str,
         dispositivo_origen: &str,
         direccion: DireccionLoteSincronizacion,
-        fecha: &str,
+        fecha: DateTime<Utc>,
     ) -> Result<(), ErrorRepositorio> {
         let direccion = match direccion {
             DireccionLoteSincronizacion::Recibido => "recibido",
@@ -997,7 +1034,12 @@ impl RepositorioLibroSincronizable for RepositorioLibroSqlite {
                  ON CONFLICT(id_lote, direccion) DO UPDATE SET
                     dispositivo_origen = excluded.dispositivo_origen,
                     registrado_en = excluded.registrado_en",
-                params![id_lote, dispositivo_origen, direccion, fecha],
+                params![
+                    id_lote,
+                    dispositivo_origen,
+                    direccion,
+                    fecha.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                    ],
             )
             .map_err(|error| {
                 ErrorRepositorio(format!("No se pudo guardar el lote sincronizado: {error}"))
@@ -1008,7 +1050,7 @@ impl RepositorioLibroSincronizable for RepositorioLibroSqlite {
     fn registrar_sincronizacion_exitosa(
         &mut self,
         ids_eventos_remotos: &[String],
-        fecha: &str,
+        fecha: DateTime<Utc>,
     ) -> Result<(), ErrorRepositorio> {
         let tx = self
             .conexion
@@ -1016,11 +1058,17 @@ impl RepositorioLibroSincronizable for RepositorioLibroSqlite {
             .map_err(|error| {
                 ErrorRepositorio(format!("No se pudo registrar la sincronización: {error}"))
             })?;
+
+        let fecha_texto = fecha.to_rfc3339_opts(
+            chrono::SecondsFormat::AutoSi,
+            true,
+        );
+
         for id in ids_eventos_remotos {
             tx.execute(
                 "INSERT OR IGNORE INTO local_e8_eventos_remotos (id_evento, conocido_en)
                  VALUES (?1, ?2)",
-                params![id, fecha],
+                params![id, &fecha_texto],
             )
             .map_err(|error| {
                 ErrorRepositorio(format!("No se pudo registrar un evento remoto: {error}"))
@@ -1029,7 +1077,7 @@ impl RepositorioLibroSincronizable for RepositorioLibroSqlite {
         tx.execute(
             "UPDATE local_e8_configuracion
              SET fecha_ultima_sincronizacion = ?1 WHERE id = 1",
-            params![fecha],
+            params![&fecha_texto],
         )
         .map_err(|error| {
             ErrorRepositorio(format!("No se pudo guardar la fecha de sincronización: {error}"))
@@ -1051,6 +1099,24 @@ mod tests {
     use crate::dominio::monto::Monto;
     use crate::dominio::movimiento::TipoMovimiento;
     use rust_decimal::Decimal;
+    use chrono::{NaiveDate, TimeZone};
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32,
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+            .single()
+            .unwrap()
+    }
 
     #[test]
     fn las_cuentas_movimientos_y_ajustes_persistidos_no_se_pueden_actualizar_ni_eliminar() {
@@ -1060,7 +1126,7 @@ mod tests {
         let eventos = [
             EventoLibro::nuevo_cuenta_creada(
                 "evento-cuenta",
-                "2026-10-15T00:00:00.000Z",
+                instante(2026, 10, 15, 0, 0, 0),
                 "dispositivo-prueba",
                 DatosCuentaCreada {
                     id_cuenta: "cuenta-1".to_string(),
@@ -1072,7 +1138,7 @@ mod tests {
             ),
             EventoLibro::nuevo_movimiento_registrado(
                 "evento-movimiento",
-                "2026-10-15T01:00:00.000Z",
+                instante(2026, 10, 15, 1, 0, 0),
                 "dispositivo-prueba",
                 DatosMovimientoRegistrado {
                     id_movimiento: "movimiento-1".to_string(),
@@ -1080,13 +1146,13 @@ mod tests {
                     tipo: TipoMovimiento::Gasto,
                     monto: Monto::parse_movimiento("500,00", moneda, decimales).unwrap(),
                     categoria: None,
-                    fecha: "2026-10-15".to_string(),
+                    fecha: fecha(2026, 10, 15),
                     descripcion: "Gasto de prueba".to_string(),
                 },
             ),
             EventoLibro::nuevo_movimiento_corregido(
                 "evento-ajuste",
-                "2026-10-15T02:00:00.000Z",
+                instante(2026, 10, 15, 2, 0, 0),
                 "dispositivo-prueba",
                 DatosMovimientoCorregido {
                     id_ajuste: "ajuste-1".to_string(),
@@ -1095,13 +1161,13 @@ mod tests {
                     monto_ajuste: Monto::new(Decimal::new(45_000, 2), moneda),
                     monto_original: Monto::parse_movimiento("500,00", moneda, decimales).unwrap(),
                     monto_nuevo: Monto::parse_movimiento("50,00", moneda, decimales).unwrap(),
-                    fecha: "2026-10-15".to_string(),
+                    fecha: fecha(2026, 10, 15),
                     descripcion: "Corrección de prueba".to_string(),
                 },
             ),
             EventoLibro::nuevo_categoria_creada(
                 "evento-categoria",
-                "2026-10-15T03:00:00.000Z",
+                instante(2026, 10, 15, 3, 0, 0),
                 "dispositivo-prueba",
                 crate::dominio::evento::DatosCategoriaCreada {
                     id_categoria: "software".to_string(),
@@ -1159,7 +1225,7 @@ mod tests {
 
         // 2. Aplicar lote sin cuenta asignada al grupo -> Va a partes pendientes
         let res1 = repo
-            .aplicar_lote_cambios(&[evento_srv.clone()], 1, "2026-10-07T20:01:00Z", "disp-1")
+            .aplicar_lote_cambios(&[evento_srv.clone()], 1, instante(2026, 10, 7, 20, 1, 0), "disp-1")
             .unwrap();
 
         assert_eq!(res1.eventos_aplicados, 0);
@@ -1173,7 +1239,7 @@ mod tests {
 
         // 3. Re-aplicar el mismo lote (o reiniciar cursor y re-aplicar) -> no duplica pendientes
         let res_reintento = repo
-            .aplicar_lote_cambios(&[evento_srv.clone()], 1, "2026-10-07T20:02:00Z", "disp-1")
+            .aplicar_lote_cambios(&[evento_srv.clone()], 1, instante(2026, 10, 7, 20, 2, 0), "disp-1")
             .unwrap();
         assert_eq!(res_reintento.partes_pendientes, 1);
         let pendientes_reintento = repo.listar_partes_pendientes().unwrap();
@@ -1181,7 +1247,7 @@ mod tests {
 
         // 4. Usuario elige cuenta personal para el grupo -> se aplica automáticamente la parte pendiente
         let aplicadas = repo
-            .asignar_cuenta_grupo("grupo-viaje", "cuenta-efectivo-usd", "USD", "2026-10-07T20:05:00Z", "disp-1")
+            .asignar_cuenta_grupo("grupo-viaje", "cuenta-efectivo-usd", "USD", instante(2026, 10, 7, 20, 5, 0), "disp-1")
             .unwrap();
         assert_eq!(aplicadas, 1);
 
@@ -1195,6 +1261,7 @@ mod tests {
             assert_eq!(datos.id_evento_servidor, "ev-srv-001");
             assert_eq!(datos.id_cuenta, "cuenta-efectivo-usd");
             assert_eq!(datos.monto.cantidad, Decimal::new(3333, 2));
+            assert_eq!(datos.fecha, instante(2026, 10, 7, 20, 0, 0));
         } else {
             panic!("Se esperaba GastoDeGrupoAplicado");
         }
@@ -1204,7 +1271,7 @@ mod tests {
         assert_eq!(repo.obtener_ultimo_cursor().unwrap(), 0);
 
         let res_demo = repo
-            .aplicar_lote_cambios(&[evento_srv], 1, "2026-10-07T20:10:00Z", "disp-1")
+            .aplicar_lote_cambios(&[evento_srv], 1, instante(2026, 10, 7, 20, 10, 0), "disp-1")
             .unwrap();
 
         // Como ya fue aplicado (INV-13 / INV-15), no hace nada: 0 aplicados, 0 pendientes
@@ -1236,7 +1303,7 @@ mod tests {
         let mut repo = RepositorioLibroSqlite::abrir(":memory:").unwrap();
         let evento = EventoLibro::nuevo_cuenta_creada(
             "evento-fusion",
-            "2026-10-15T00:00:00.000Z",
+            instante(2026, 10, 15, 0, 0, 0),
             "dispositivo-prueba",
             DatosCuentaCreada {
                 id_cuenta: "cuenta-fusion".to_string(),
@@ -1261,7 +1328,7 @@ mod tests {
 
         let conflicto = EventoLibro::nuevo_cuenta_creada(
             "evento-fusion",
-            "2026-10-15T00:00:00.000Z",
+            instante(2026, 10, 15, 0, 0, 0),
             "dispositivo-prueba",
             DatosCuentaCreada {
                 id_cuenta: "cuenta-distinta".to_string(),
@@ -1288,10 +1355,10 @@ mod tests {
             "lote-1",
             "dispositivo-remoto",
             DireccionLoteSincronizacion::Recibido,
-            "2026-11-26T18:00:00Z",
+            instante(2026, 11, 26, 18, 0, 0),
         )
         .unwrap();
-        repo.registrar_sincronizacion_exitosa(&["evento-1".to_string()], "2026-11-26T18:01:00Z")
+        repo.registrar_sincronizacion_exitosa(&["evento-1".to_string()], instante(2026, 11, 26, 18, 1, 0))
             .unwrap();
 
         let estado = repo.estado_sincronizacion_personal().unwrap();

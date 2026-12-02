@@ -1,6 +1,7 @@
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
+use chrono::NaiveDate;
 
 use crate::aplicacion::dto::{RegistrarTasaDto, ResultadoTasaDto};
 use crate::aplicacion::proyeccion_monedas::{catalogo_desde_eventos, validar_par_en_catalogo};
@@ -42,13 +43,21 @@ pub fn registrar_tasa(
     let valor = Decimal::from_str(entrada.valor.trim())
         .map_err(|_| ErrorDominio::new("valor", "El valor de la tasa no es un decimal válido."))?;
     let momento_actual = reloj.ahora();
+    let fecha = NaiveDate::parse_from_str(
+        entrada.fecha_vigencia.trim(),
+        "%Y-%m-%d",
+    ).map_err(|_| {
+        ErrorDominio::fecha_invalida(
+            "La fecha de vigencia debe tener el formato YYYY-MM-DD y ser válida.",
+        )
+    })?;
     let tasa = TasaCambio::nueva(
         par.origen,
         par.destino,
         valor,
-        &entrada.fecha_vigencia,
+        fecha,
         &entrada.fuente,
-        &momento_actual,
+        momento_actual,
     )?;
 
     let id_tasa = ids.nuevo_id();
