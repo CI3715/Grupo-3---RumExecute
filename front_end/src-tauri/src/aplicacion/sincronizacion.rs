@@ -152,6 +152,9 @@ fn validar_evento(
         EventoLibro::MovimientoRegistrado { .. } => "movimiento_registrado",
         EventoLibro::MovimientoCorregido { .. } => "movimiento_corregido",
         EventoLibro::CategoriaCreada { .. } => "categoria_creada",
+        EventoLibro::CategoriaRenombrada { .. } => "categoria_renombrada",
+        EventoLibro::CategoriaArchivada { .. } => "categoria_archivada",
+        EventoLibro::CategoriaEliminada { .. } => "categoria_eliminada",
         EventoLibro::TasaRegistrada { .. } => "tasa_registrada",
         EventoLibro::TasaEliminada { .. } => "tasa_eliminada",
         EventoLibro::MonedaBaseCambiada { .. } => "moneda_base_cambiada",
@@ -163,7 +166,12 @@ fn validar_evento(
     }
 
     match evento {
-        EventoLibro::CuentaCreada { .. } | EventoLibro::CategoriaCreada { .. } => {}
+        EventoLibro::CuentaCreada { .. }
+        | EventoLibro::CategoriaCreada { .. }
+        // TODO [E9-M3]
+        | EventoLibro::CategoriaRenombrada { .. }
+        | EventoLibro::CategoriaArchivada { .. }
+        | EventoLibro::CategoriaEliminada { .. } => {}
         EventoLibro::MovimientoRegistrado {
             momento_registro,
             datos,

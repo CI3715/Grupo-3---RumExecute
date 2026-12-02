@@ -52,6 +52,24 @@ pub struct DatosCategoriaCreada {
     pub id_categoria: String,
     pub nombre: String,
     pub tipo: TipoCategoria,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_padre: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatosCategoriaRenombrada {
+    pub id_categoria: String,
+    pub nombre_nuevo: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatosCategoriaArchivada {
+    pub id_categoria: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatosCategoriaEliminada {
+    pub id_categoria: String,
 }
 
 /// Datos específicos asociados al registro de una nueva tasa de cambio.
@@ -141,6 +159,27 @@ pub enum EventoLibro {
         momento_registro: DateTime<Utc>,
         dispositivo_origen: String,
         datos: DatosCategoriaCreada,
+    },
+    CategoriaRenombrada {
+        id: String,
+        tipo: String,
+        momento_registro: DateTime<Utc>,
+        dispositivo_origen: String,
+        datos: DatosCategoriaRenombrada,
+    },
+    CategoriaArchivada {
+        id: String,
+        tipo: String,
+        momento_registro: DateTime<Utc>,
+        dispositivo_origen: String,
+        datos: DatosCategoriaArchivada,
+    },
+    CategoriaEliminada {
+        id: String,
+        tipo: String,
+        momento_registro: DateTime<Utc>,
+        dispositivo_origen: String,
+        datos: DatosCategoriaEliminada,
     },
     TasaRegistrada {
         id: String,
@@ -269,6 +308,51 @@ impl EventoLibro {
         }
     }
 
+    pub fn nuevo_categoria_renombrada(
+        id: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
+        dispositivo_origen: impl Into<String>,
+        datos: DatosCategoriaRenombrada,
+    ) -> Self {
+        Self::CategoriaRenombrada {
+            id: id.into(),
+            tipo: "categoria_renombrada".to_string(),
+            momento_registro: momento_registro.into(),
+            dispositivo_origen: dispositivo_origen.into(),
+            datos,
+        }
+    }
+
+    pub fn nuevo_categoria_archivada(
+        id: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
+        dispositivo_origen: impl Into<String>,
+        datos: DatosCategoriaArchivada,
+    ) -> Self {
+        Self::CategoriaArchivada {
+            id: id.into(),
+            tipo: "categoria_archivada".to_string(),
+            momento_registro: momento_registro.into(),
+            dispositivo_origen: dispositivo_origen.into(),
+            datos,
+        }
+    }
+
+    pub fn nuevo_categoria_eliminada(
+        id: impl Into<String>,
+        momento_registro: impl Into<DateTime<Utc>>,
+        dispositivo_origen: impl Into<String>,
+        datos: DatosCategoriaEliminada,
+    ) -> Self {
+        Self::CategoriaEliminada {
+            id: id.into(),
+            tipo: "categoria_eliminada".to_string(),
+            momento_registro: momento_registro.into(),
+            dispositivo_origen: dispositivo_origen.into(),
+            datos,
+        }
+    }
+
     /// Constructor para un evento de registro de tasa nueva
     pub fn nuevo_tasa_registrada(
         id: impl Into<String>,
@@ -284,6 +368,7 @@ impl EventoLibro {
             datos,
         }
     }
+    
 
     /// Constructor para un evento de eliminación de tasa nueva
     pub fn nuevo_tasa_eliminada(
@@ -369,6 +454,9 @@ impl EventoLibro {
             | EventoLibro::MovimientoRegistrado { id, .. }
             | EventoLibro::MovimientoCorregido { id, .. }
             | EventoLibro::CategoriaCreada { id, .. }
+            | EventoLibro::CategoriaRenombrada { id, .. }
+            | EventoLibro::CategoriaArchivada { id, .. }
+            | EventoLibro::CategoriaEliminada { id, .. }
             | EventoLibro::TasaRegistrada { id, .. }
             | EventoLibro::TasaEliminada { id, .. }
             | EventoLibro::MonedaBaseCambiada { id, .. }
@@ -384,6 +472,9 @@ impl EventoLibro {
             | EventoLibro::MovimientoRegistrado { tipo, .. }
             | EventoLibro::MovimientoCorregido { tipo, .. }
             | EventoLibro::CategoriaCreada { tipo, .. }
+            | EventoLibro::CategoriaRenombrada { tipo, .. }
+            | EventoLibro::CategoriaArchivada { tipo, .. }
+            | EventoLibro::CategoriaEliminada { tipo, .. }
             | EventoLibro::TasaRegistrada { tipo, .. }
             | EventoLibro::TasaEliminada { tipo, .. }
             | EventoLibro::MonedaBaseCambiada { tipo, .. }
@@ -405,6 +496,15 @@ impl EventoLibro {
                 momento_registro, ..
             }
             | EventoLibro::CategoriaCreada {
+                momento_registro, ..
+            }
+            | EventoLibro::CategoriaRenombrada {
+                momento_registro, ..
+            }
+            | EventoLibro::CategoriaArchivada {
+                momento_registro, ..
+            }
+            | EventoLibro::CategoriaEliminada {
                 momento_registro, ..
             }
             | EventoLibro::TasaRegistrada {
@@ -440,6 +540,15 @@ impl EventoLibro {
             | EventoLibro::CategoriaCreada {
                 dispositivo_origen, ..
             }
+            | EventoLibro::CategoriaRenombrada {
+                dispositivo_origen, ..
+            }
+            | EventoLibro::CategoriaArchivada {
+                dispositivo_origen, ..
+            }
+            | EventoLibro::CategoriaEliminada {
+                dispositivo_origen, ..
+            }
             | EventoLibro::TasaRegistrada {
                 dispositivo_origen, ..
             }
@@ -466,6 +575,9 @@ impl EventoLibro {
             EventoLibro::MovimientoCorregido { datos, .. } => Some(&datos.id_cuenta),
             EventoLibro::GastoDeGrupoAplicado { datos, .. } => Some(&datos.id_cuenta),
             EventoLibro::CategoriaCreada { .. }
+            | EventoLibro::CategoriaRenombrada { .. }
+            | EventoLibro::CategoriaArchivada { .. }
+            | EventoLibro::CategoriaEliminada { .. }
             | EventoLibro::TasaRegistrada { .. }
             | EventoLibro::TasaEliminada { .. }
             | EventoLibro::MonedaBaseCambiada { .. }
@@ -740,6 +852,7 @@ mod tests {
             id_categoria: "cursos_online".to_string(),
             nombre: "Cursos Online".to_string(),
             tipo: TipoCategoria::Gasto,
+            id_padre: None,
         };
 
         let evento = EventoLibro::nuevo_categoria_creada(
@@ -836,6 +949,7 @@ mod tests {
                 id_categoria: "c1".into(),
                 nombre: "Cat 1".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -847,6 +961,7 @@ mod tests {
                 id_categoria: "c2".into(),
                 nombre: "Cat 2".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -858,6 +973,7 @@ mod tests {
                 id_categoria: "c3".into(),
                 nombre: "Cat 3".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -869,6 +985,7 @@ mod tests {
                 id_categoria: "c4".into(),
                 nombre: "Cat 4".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -894,6 +1011,7 @@ mod tests {
                 id_categoria: "c1".into(),
                 nombre: "Comida".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let ev2 = EventoLibro::nuevo_categoria_creada(
@@ -904,6 +1022,7 @@ mod tests {
                 id_categoria: "c2".into(),
                 nombre: "Transporte".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let ev3 = EventoLibro::nuevo_categoria_creada(
@@ -914,6 +1033,7 @@ mod tests {
                 id_categoria: "c3".into(),
                 nombre: "Salud".into(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -951,6 +1071,7 @@ mod tests {
                 id_categoria: "cat-1".to_string(),
                 nombre: "Transporte".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let ev_conflicto = EventoLibro::nuevo_categoria_creada(
@@ -961,6 +1082,7 @@ mod tests {
                 id_categoria: "cat-1".to_string(),
                 nombre: "Nombre Alterado".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let ev_valido = EventoLibro::nuevo_categoria_creada(
@@ -971,6 +1093,7 @@ mod tests {
                 id_categoria: "cat-2".to_string(),
                 nombre: "Salud".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -993,6 +1116,7 @@ mod tests {
             id_categoria: "cat-1".to_string(),
             nombre: "Comida".to_string(),
             tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+            id_padre: None,
         };
 
         let exacto = EventoLibro::nuevo_categoria_creada(
@@ -1034,6 +1158,7 @@ mod tests {
                 id_categoria: "cat-1".to_string(),
                 nombre: "Opcion A".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let ev_b = EventoLibro::nuevo_categoria_creada(
@@ -1044,6 +1169,7 @@ mod tests {
                 id_categoria: "cat-1".to_string(),
                 nombre: "Opcion B".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 
@@ -1065,6 +1191,7 @@ mod tests {
                 id_categoria: "cat-1".to_string(),
                 nombre: "Original Local".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let local_2 = EventoLibro::nuevo_categoria_creada(
@@ -1075,6 +1202,7 @@ mod tests {
                 id_categoria: "cat-2".to_string(),
                 nombre: "Hogar".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
         let remoto_alterado = EventoLibro::nuevo_categoria_creada(
@@ -1085,6 +1213,7 @@ mod tests {
                 id_categoria: "cat-1".to_string(),
                 nombre: "Alterado Remoto".to_string(),
                 tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                id_padre: None,
             },
         );
 

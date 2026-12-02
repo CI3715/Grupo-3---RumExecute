@@ -1173,6 +1173,7 @@ mod tests {
                     id_categoria: "software".to_string(),
                     nombre: "Software".to_string(),
                     tipo: crate::dominio::categoria::TipoCategoria::Gasto,
+                    id_padre: None,
                 },
             ),
         ];
