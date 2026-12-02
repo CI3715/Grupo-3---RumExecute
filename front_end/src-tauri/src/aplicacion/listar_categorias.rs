@@ -54,6 +54,7 @@ mod tests {
     use super::*;
     use crate::dominio::evento::DatosCategoriaCreada;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
+    use chrono::{TimeZone, Utc};
 
     #[test]
     fn devuelve_categorias_de_fabrica_mas_creadas() {
@@ -66,7 +67,9 @@ mod tests {
         // Agregamos una categoría creada
         let evento = EventoLibro::nuevo_categoria_creada(
             "evt-cat",
-            "2026-10-24T12:00:00Z",
+            Utc.with_ymd_and_hms(2026, 10, 24, 12, 0, 0)
+                .single()
+                .unwrap(),
             "disp-local",
             DatosCategoriaCreada {
                 id_categoria: "cripto".to_string(),
