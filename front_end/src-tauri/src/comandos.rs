@@ -327,8 +327,15 @@ pub async fn registrar_usuario(
 #[tauri::command]
 pub async fn iniciar_sesion(
     entrada: crate::infraestructura::cliente_auth::EntradaLogin,
+    repositorio: State<'_,  Mutex<EstadoLibros>>,
+    coordinador: State<'_, CoordinadorSesion>,
 ) -> Result<crate::infraestructura::cliente_auth::RespuestaSesion, String> {
-    crate::infraestructura::cliente_auth::peticion_login(entrada).await
+    crate::infraestructura::servicio_sesion::iniciar_sesion(
+        entrada,
+        repositorio.inner(),
+        coordinador.inner(),
+    )
+    .await
 }
 
 #[tauri::command]
