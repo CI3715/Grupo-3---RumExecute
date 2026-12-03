@@ -1,7 +1,18 @@
 use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
 
 const NOMBRE_LIBRO_LOCAL: &str = "cuentas_claras_libro.db";
 const CARPETA_LIBROS: &str = "libros_usuarios";
+const ARCHIVO_METADATOS: &str = "perfil_activo.json";
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetadatosPerfil {
+    pub libro_local_reclamado_por: Option<String>,
+    pub reclamo_en_curso: Option<String>,
+}
 
 /// Comprueba que un identificador de usuario sea seguro para usarlo
 /// como parte del nombre de un archivo.
@@ -39,6 +50,185 @@ pub fn ruta_libro_usuario(
         .join(format!("libro_{id}.db")))
 }
 
+pub fn leer_metadatos_perfil(
+    dir_datos: &Path,
+) -> Result<MetadatosPerfil, String> {
+    let ruta = dir_datos.join(ARCHIVO_METADATOS);
+
+    if !ruta.exists() {
+        return Ok(MetadatosPerfil::default());
+    }
+
+    let contenido = fs::read_to_string(&ruta)
+        .map_err(|e| format!("Error leyendo metadatos: {e}"))?;
+
+    serde_json::from_str(&contenido)
+        .map_err(|e| format!("Metadatos de perfil inválidos: {e}"))
+}
+
+pub fn guardar_metadatos_perfil(
+    dir_datos: &Path,
+    metadatos: &MetadatosPerfil,
+) -> Result<(), String> {
+    fs::create_dir_all(dir_datos)
+        .map_err(|e| format!("Error creando directorio: {e}"))?;
+
+    let destino = dir_datos.join(ARCHIVO_METADATOS);
+    let temporal = dir_datos.join(format!(
+        ".perfil_activo_{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+
+    let contenido = serde_json::to_vec_pretty(metadatos)
+        .map_err(|e| format!("Error serializando metadatos: {e}"))?;
+
+    let resultado = (|| -> Result<(), String> {
+        let mut archivo = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporal)
+            .map_err(|e| format!("Error creando temporal: {e}"))?;
+
+        archivo.write_all(&contenido)
+            .map_err(|e| format!("Error escribiendo metadatos: {e}"))?;
+
+        archivo.sync_all()
+            .map_err(|e| format!("Error sincronizando metadatos: {e}"))?;
+
+        drop(archivo);
+
+        fs::rename(&temporal, &destino)
+            .map_err(|e| format!("Error reemplazando metadatos: {e}"))?;
+
+        Ok(())
+    })();
+
+    if resultado.is_err() {
+        let _ = fs::remove_file(&temporal);
+    }
+
+    resultado
+}
+
+// Asegura que una base de datos SQLite pueda moverse sin perder información
+fn preparar_libro_para_traslado(ruta: &Path) -> Result<(), String> {
+    // Si el archivo no existe, no hay nada que preparar
+    if !ruta.exists() {
+        return Ok(());
+    }
+
+    // Abre una conexión temporal. Es necesario que la conexión principal esté cerrada
+    let conexion = rusqlite::Connection::open(ruta)
+        .map_err(|e| format!("Error abriendo libro para traslado: {e}"))?;
+
+    let ocupado: i64 = conexion
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |fila| {
+            fila.get(0)
+        })
+        .map_err(|e| format!("Error consolidando WAL: {e}"))?;
+
+    if ocupado != 0 {
+        return Err(
+            "SQLite todavía tiene conexiones que impiden el traslado.".into()
+        );
+    }
+
+    conexion.close()
+        .map_err(|(_, e)| format!("Error cerrando SQLite: {e}"))?;
+
+    // El traslado exige acceso exclusivo al libro.
+    // Los auxiliares ya no deben contener cambios sin consolidar.
+    for sufijo in ["-wal", "-shm"] {
+        let auxiliar = PathBuf::from(format!("{}{sufijo}", ruta.display()));
+
+        if auxiliar.exists() {
+            fs::remove_file(&auxiliar)
+                .map_err(|e| format!("Error limpiando archivo SQLite: {e}"))?;
+        }
+    }
+
+    Ok(())
+}
+
+// Determina qué archivo SQLite corresponde a un usuario, y si es necesario reclama
+// el libro local existente
+pub fn resolver_ruta_para_usuario(
+    dir_datos: &Path,
+    usuario_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    // Si el directorio donde se almacenarán los libros no existe, lo crea
+    fs::create_dir_all(dir_datos)
+        .map_err(|e| format!("Error creando directorio de datos: {e}"))?;
+
+    // Verifica si hay un usuario autenticado. Si no, retorna directamente cuentas_claras_libro.db
+    let Some(usuario_id) = usuario_id else {
+        return Ok(ruta_libro_local(dir_datos));
+    };
+
+    let id = sanitizar_usuario_id(usuario_id)?;
+    let ruta_usuario = ruta_libro_usuario(dir_datos, &id)?;
+    let ruta_local = ruta_libro_local(dir_datos);
+
+    fs::create_dir_all(
+        ruta_usuario.parent().ok_or("Ruta de usuario inválida")?
+    )
+    .map_err(|e| format!("Error creando carpeta de usuarios: {e}"))?;
+
+    let mut metadatos = leer_metadatos_perfil(dir_datos)?;
+
+    // Recuperar un traslado interrumpido.
+    if let Some(ref pendiente) = metadatos.reclamo_en_curso {
+        if pendiente != &id {
+            return Err(format!(
+                "Hay un reclamo pendiente del usuario '{pendiente}'."
+            ));
+        }
+
+        if !ruta_usuario.exists() {
+            if !ruta_local.exists() {
+                return Err("No se encontró el libro pendiente de traslado.".into());
+            }
+
+            preparar_libro_para_traslado(&ruta_local)?;
+            fs::rename(&ruta_local, &ruta_usuario)
+                .map_err(|e| format!("Error trasladando el libro: {e}"))?;
+        }
+
+        metadatos.libro_local_reclamado_por = Some(id);
+        metadatos.reclamo_en_curso = None;
+        guardar_metadatos_perfil(dir_datos, &metadatos)?;
+
+        return Ok(ruta_usuario);
+    }
+
+    // Si alguien ya reclamó el libro local,
+    // o el usuario ya tiene uno propio, no trasladamos nada.
+    if metadatos.libro_local_reclamado_por.is_some()
+        || ruta_usuario.exists()
+    {
+        return Ok(ruta_usuario);
+    }
+
+    // Primer usuario: registrar la intención ANTES de mover.
+    metadatos.reclamo_en_curso = Some(id.clone());
+    guardar_metadatos_perfil(dir_datos, &metadatos)?;
+
+    if ruta_local.exists() {
+        preparar_libro_para_traslado(&ruta_local)?;
+
+        fs::rename(&ruta_local, &ruta_usuario)
+            .map_err(|e| format!("Error reclamando libro local: {e}"))?;
+    }
+
+    // Marcar reclamo terminado.
+    metadatos.libro_local_reclamado_por = Some(id);
+    metadatos.reclamo_en_curso = None;
+    guardar_metadatos_perfil(dir_datos, &metadatos)?;
+
+    Ok(ruta_usuario)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +262,68 @@ mod tests {
             ruta_libro_usuario(base, "user-1").unwrap(),
             base.join("libros_usuarios").join("libro_user-1.db")
         );
+    }
+
+    #[test]
+    fn primer_usuario_reclama_libro_y_segundo_queda_aislado() {
+        let dir = std::env::temp_dir().join(format!(
+            "cuentas_claras_gestor_{}",
+            uuid::Uuid::new_v4()
+        ));
+
+        fs::create_dir_all(&dir).unwrap();
+
+        // Crear un libro invitado con un dato de prueba.
+        let ruta_local = ruta_libro_local(&dir);
+
+        {
+            let conexion = rusqlite::Connection::open(&ruta_local).unwrap();
+            conexion.execute_batch(
+                "CREATE TABLE prueba (valor TEXT NOT NULL);
+                 INSERT INTO prueba VALUES ('dato_de_ana');"
+            ).unwrap();
+        }
+
+        // El primer usuario reclama el libro existente.
+        let ruta_ana = resolver_ruta_para_usuario(&dir, Some("ana")).unwrap();
+
+        assert!(ruta_ana.exists());
+        assert!(!ruta_local.exists());
+
+        let conexion_ana = rusqlite::Connection::open(&ruta_ana).unwrap();
+
+        let valor: String = conexion_ana
+            .query_row("SELECT valor FROM prueba", [], |fila| fila.get(0))
+            .unwrap();
+
+        assert_eq!(valor, "dato_de_ana");
+        drop(conexion_ana);
+
+        // Otro usuario obtiene una ruta independiente.
+        let ruta_beto = resolver_ruta_para_usuario(&dir, Some("beto")).unwrap();
+
+        assert_ne!(ruta_ana, ruta_beto);
+        assert!(!ruta_beto.exists());
+
+        // Un nuevo libro invitado también es independiente.
+        let nueva_ruta_local = resolver_ruta_para_usuario(&dir, None).unwrap();
+
+        assert_eq!(nueva_ruta_local, ruta_local);
+        assert!(!nueva_ruta_local.exists());
+
+        // Ana recupera su libro sin perder datos.
+        let ruta_ana_nueva =
+            resolver_ruta_para_usuario(&dir, Some("ana")).unwrap();
+
+        assert_eq!(ruta_ana, ruta_ana_nueva);
+
+        let metadatos = leer_metadatos_perfil(&dir).unwrap();
+        assert_eq!(
+            metadatos.libro_local_reclamado_por.as_deref(),
+            Some("ana")
+        );
+        assert!(metadatos.reclamo_en_curso.is_none());
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
