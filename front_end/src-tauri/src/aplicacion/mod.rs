@@ -24,6 +24,7 @@ pub mod listar_monedas;
 pub mod obtener_detalle_cuenta;
 pub mod obtener_detalle_grupo;
 pub mod obtener_perfil_propio;
+pub mod presupuestos;
 pub mod proyeccion_gastos;
 pub mod proyeccion_monedas;
 pub mod puertos;
