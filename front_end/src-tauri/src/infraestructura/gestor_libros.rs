@@ -20,6 +20,7 @@ pub struct EstadoLibros {
     directorio_datos: PathBuf,
     perfil_activo: Option<String>,
     repositorio: Option<RepositorioLibroSqlite>,
+    generacion: u64,
 }
 
 impl EstadoLibros {
@@ -33,6 +34,7 @@ impl EstadoLibros {
             directorio_datos,
             perfil_activo: None,
             repositorio: Some(repositorio),
+            generacion: 0,
         })
     }
 
@@ -63,6 +65,11 @@ impl EstadoLibros {
             sanitizar_usuario_id(id)?;
         }
 
+        // Aumenta en 1 el contador de generaciones
+        self.generacion = self.generacion
+            .checked_add(1)
+            .ok_or("Se agotó el contador de generaciones de perfil.")?;
+
         // Retirar y cerrar el repositorio anterior.
         let repositorio_anterior = self.repositorio.take();
         drop(repositorio_anterior);
@@ -79,6 +86,24 @@ impl EstadoLibros {
 
         self.repositorio = Some(repositorio);
         self.perfil_activo = usuario_id.map(str::to_string);
+
+        Ok(())
+    }
+
+    pub fn generacion(&self) -> u64 {
+        self.generacion
+    }
+
+    pub fn verificar_generacion(
+        &self,
+        esperada: u64,
+    ) -> Result<(), String> {
+        if self.generacion != esperada {
+            return Err(
+                "La sesión cambió durante la operación. Se descartaron sus resultados locales"
+                    .to_string(),
+            );
+        }
 
         Ok(())
     }
@@ -490,5 +515,34 @@ mod tests {
         assert!(metadatos.reclamo_en_curso.is_none());
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn detecta_cambio_de_generacion() {
+        let dir = std::env::temp_dir().join(format!(
+            "cuentas_claras_generacion_{}",
+            uuid::Uuid::new_v4()
+        ));
+    
+        let mut estado = EstadoLibros::nuevo(dir.clone()).unwrap();
+    
+        let generacion_anterior = estado.generacion();
+    
+        assert!(
+            estado.verificar_generacion(generacion_anterior).is_ok()
+        );
+    
+        estado.cambiar_perfil(Some("ana")).unwrap();
+    
+        assert!(
+            estado.verificar_generacion(generacion_anterior).is_err()
+        );
+    
+        assert!(
+            estado.verificar_generacion(estado.generacion()).is_ok()
+        );
+    
+        drop(estado);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

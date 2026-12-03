@@ -416,29 +416,51 @@ pub fn elegir_cuenta_grupo(
 pub async fn sincronizar_cambios(
     repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoSincronizacionDto, String> {
-    // 1. Despachar primero cualquier elemento pendiente en la cola offline (RNF-17 / ESC-09)
-    let ops_despachadas = despachar_cola_offline_interno(&repositorio).await.unwrap_or(0);
-
-    // 2. Obtener el cursor local actual
-    let cursor_local = {
-        let repo = repositorio
+    // 1. Capturar la generación de la sincronización
+    let generacion_inicial = {
+        let estado = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-        let repo = repo.repositorio()?;
+
+        estado.repositorio()?;
+        estado.generacion()
+    };
+
+    // 2. Despachar la cola offline del mismo perfil
+    let despacho = despachar_cola_offline_interno(
+        &repositorio,
+        generacion_inicial,
+    )
+    .await?;
+
+    // 3. Obtener el cursor local del libro original
+    let cursor_local = {
+        let estado = repositorio
+            .lock()
+            .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+        estado.verificar_generacion(generacion_inicial)?;
+
+        let repo = estado.repositorio()?;
         repo.obtener_ultimo_cursor().map_err(|e| e.0)?
     };
 
-    // 3. Consultar cambios al servidor
+    // 4. Consultar cambios al servidor
     let cambios_servidor =
         crate::infraestructura::cliente_sync::peticion_obtener_cambios(cursor_local).await?;
 
-    // 4. Aplicar el lote atómicamente en SQLite
+    // 5. Aplicar el lote atómicamente en SQLite si seguimos usando el mismo perfil
     let momento_actual = RelojSistema.ahora();
+
     let resultado = {
-        let mut repo = repositorio
+        let mut estado = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-        let repo = repo.repositorio_mut()?;
+
+        estado.verificar_generacion(generacion_inicial)?;
+
+        let repo = estado.repositorio_mut()?;
+
         repo.aplicar_lote_cambios(
             &cambios_servidor.eventos,
             cambios_servidor.nuevo_cursor,
@@ -453,7 +475,7 @@ pub async fn sincronizar_cambios(
         partes_pendientes: resultado.partes_pendientes,
         nuevo_cursor: resultado.nuevo_cursor,
         quedan_mas: cambios_servidor.quedan_mas,
-        operaciones_offline_despachadas: ops_despachadas,
+        operaciones_offline_despachadas: despacho.exitosas,
     })
 }
 
@@ -471,52 +493,16 @@ pub fn reiniciar_cursor(
 
 async fn despachar_cola_offline_interno(
     repositorio: &State<'_, Mutex<EstadoLibros>>,
-) -> Result<usize, String> {
-    let elementos = {
-        let repo = repositorio
-            .lock()
-            .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-        let repo = repo.repositorio()?;
-        repo.listar_cola_offline().map_err(|e| e.0)?
-    };
-
-    let mut exitosas = 0;
-    for op in elementos {
-        if op.estado == "ENVIADO" {
-            continue;
-        }
-
-        match crate::infraestructura::cliente_sync::peticion_enviar_gasto_offline(&op).await {
-            Ok(_) => {
-                let mut repo = repositorio
-                    .lock()
-                    .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-                let repo = repo.repositorio_mut()?;
-                let _ = repo.eliminar_cola_offline(&op.id);
-                exitosas += 1;
-            }
-            Err(e) => {
-                let mut repo = repositorio
-                    .lock()
-                    .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-                let repo = repo.repositorio_mut()?;
-                let _ = repo.actualizar_estado_cola_offline(&op.id, "ERROR", Some(&e));
-            }
-        }
-    }
-
-    Ok(exitosas)
-}
-
-#[tauri::command]
-pub async fn despachar_cola_offline(
-    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_esperada: u64,
 ) -> Result<ResultadoDespachoColaDto, String> {
     let elementos = {
-        let repo = repositorio
+        let estado = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-        let repo = repo.repositorio()?;
+
+        estado.verificar_generacion(generacion_esperada)?;
+
+        let repo = estado.repositorio()?;
         repo.listar_cola_offline().map_err(|e| e.0)?
     };
 
@@ -525,21 +511,49 @@ pub async fn despachar_cola_offline(
     let mut con_error = 0;
 
     for op in elementos {
-        match crate::infraestructura::cliente_sync::peticion_enviar_gasto_offline(&op).await {
+        if op.estado == "ENVIADO" {
+            continue;
+        }
+
+        //Comprobar antes de iniciar la petición HTTP.
+        {
+            let estado = repositorio
+                .lock()
+                .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+            estado.verificar_generacion(generacion_esperada)?;
+        }
+
+        // No se mantiene el Mutex bloqueado durante HTTP
+        let resultado_envio =
+            crate::infraestructura::cliente_sync::peticion_enviar_gasto_offline(
+                &op,
+            )
+            .await;
+            
+        // Recupera el estado y comprueba la generación
+        let mut estado = repositorio
+            .lock()
+            .map_err(|e| format!("No se puedo acceder a la BD local: {e}"))?;
+
+        estado.verificar_generacion(generacion_esperada)?;
+
+        let repo = estado.repositorio_mut()?;
+
+        match resultado_envio {
             Ok(_) => {
-                let mut repo = repositorio
-                    .lock()
-                    .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-                let repo = repo.repositorio_mut()?;
-                let _ = repo.eliminar_cola_offline(&op.id);
+                repo.eliminar_cola_offline(&op.id)
+                    .map_err(|e| e.0)?;
                 exitosas += 1;
             }
             Err(e) => {
-                let mut repo = repositorio
-                    .lock()
-                    .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
-                let repo = repo.repositorio_mut()?;
-                let _ = repo.actualizar_estado_cola_offline(&op.id, "ERROR", Some(&e));
+                repo.actualizar_estado_cola_offline(
+                    &op.id,
+                    "ERROR",
+                    Some(&e)
+                )
+                .map_err(|e| e.0)?;
+
                 con_error += 1;
             }
         }
@@ -550,6 +564,26 @@ pub async fn despachar_cola_offline(
         exitosas,
         con_error,
     })
+}
+
+#[tauri::command]
+pub async fn despachar_cola_offline(
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+) -> Result<ResultadoDespachoColaDto, String> {
+    let generacion_inicial = {
+        let estado = repositorio
+            .lock()
+            .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+        estado.repositorio()?;
+        estado.generacion()
+    };
+
+    despachar_cola_offline_interno(
+        &repositorio,
+        generacion_inicial,
+    )
+    .await
 }
 
 #[tauri::command]
