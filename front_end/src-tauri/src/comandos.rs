@@ -416,6 +416,10 @@ pub fn elegir_cuenta_grupo(
 pub async fn sincronizar_cambios(
     repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoSincronizacionDto, String> {
+    // 0. Obtine el token del usuario
+    let token = crate::infraestructura::cliente_auth::obtener_token_keyring()?
+        .ok_or_else(|| "No hay una sessión activa.".to_string())?;
+
     // 1. Capturar la generación de la sincronización
     let generacion_inicial = {
         let estado = repositorio
@@ -430,6 +434,7 @@ pub async fn sincronizar_cambios(
     let despacho = despachar_cola_offline_interno(
         &repositorio,
         generacion_inicial,
+        &token,
     )
     .await?;
 
@@ -447,7 +452,11 @@ pub async fn sincronizar_cambios(
 
     // 4. Consultar cambios al servidor
     let cambios_servidor =
-        crate::infraestructura::cliente_sync::peticion_obtener_cambios(cursor_local).await?;
+        crate::infraestructura::cliente_sync::peticion_obtener_cambios(
+            cursor_local,
+            &token,
+        )
+        .await?;
 
     // 5. Aplicar el lote atómicamente en SQLite si seguimos usando el mismo perfil
     let momento_actual = RelojSistema.ahora();
@@ -494,6 +503,7 @@ pub fn reiniciar_cursor(
 async fn despachar_cola_offline_interno(
     repositorio: &State<'_, Mutex<EstadoLibros>>,
     generacion_esperada: u64,
+    token: &str,
 ) -> Result<ResultadoDespachoColaDto, String> {
     let elementos = {
         let estado = repositorio
@@ -528,6 +538,7 @@ async fn despachar_cola_offline_interno(
         let resultado_envio =
             crate::infraestructura::cliente_sync::peticion_enviar_gasto_offline(
                 &op,
+                token,
             )
             .await;
             
@@ -570,6 +581,9 @@ async fn despachar_cola_offline_interno(
 pub async fn despachar_cola_offline(
     repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoDespachoColaDto, String> {
+    let token = crate::infraestructura::cliente_auth::obtener_token_keyring()?
+        .ok_or_else(|| "No hay una sesión activa.".to_string())?;
+
     let generacion_inicial = {
         let estado = repositorio
             .lock()
@@ -582,6 +596,7 @@ pub async fn despachar_cola_offline(
     despachar_cola_offline_interno(
         &repositorio,
         generacion_inicial,
+        &token,
     )
     .await
 }
