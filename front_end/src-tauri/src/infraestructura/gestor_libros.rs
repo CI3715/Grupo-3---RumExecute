@@ -109,6 +109,18 @@ impl EstadoLibros {
     }
 }
 
+pub struct CoordinadorSesion {
+    pub bloqueo: tokio::sync::RwLock<()>,
+}
+
+impl Default for CoordinadorSesion {
+    fn default() -> Self {
+        Self {
+            bloqueo: tokio::sync::RwLock::new(()),
+        }
+    }
+}
+
 /// Comprueba que un identificador de usuario sea seguro para usarlo
 /// como parte del nombre de un archivo.
 pub fn sanitizar_usuario_id(usuario_id: &str) -> Result<String, String> {
@@ -523,25 +535,25 @@ mod tests {
             "cuentas_claras_generacion_{}",
             uuid::Uuid::new_v4()
         ));
-    
+
         let mut estado = EstadoLibros::nuevo(dir.clone()).unwrap();
-    
+
         let generacion_anterior = estado.generacion();
-    
+
         assert!(
             estado.verificar_generacion(generacion_anterior).is_ok()
         );
-    
+
         estado.cambiar_perfil(Some("ana")).unwrap();
-    
+
         assert!(
             estado.verificar_generacion(generacion_anterior).is_err()
         );
-    
+
         assert!(
             estado.verificar_generacion(estado.generacion()).is_ok()
         );
-    
+
         drop(estado);
         fs::remove_dir_all(dir).unwrap();
     }

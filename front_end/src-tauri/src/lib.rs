@@ -11,6 +11,7 @@ use std::time::Instant;
 use tauri::Manager;
 
 use infraestructura::gestor_libros::EstadoLibros;
+use infraestructura::gestor_libros::CoordinadorSesion;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PingBackendResponse {
@@ -78,6 +79,7 @@ pub fn run() {
             fs::create_dir_all(&directorio_datos)?;
             let estado_libros = EstadoLibros::nuevo(directorio_datos)
                 .map_err(std::io::Error::other)?;
+            app.manage(CoordinadorSesion::default());
             app.manage(Mutex::new(estado_libros));
             Ok(())
         })
