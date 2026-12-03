@@ -1,3 +1,4 @@
+use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +23,8 @@ pub struct PresupuestoMensual {
     pub id_categoria: String,
     pub monto_limite: Decimal,
     pub umbral_porcentaje: u8,
-    /// Mes calendario desde el cual rige este presupuesto, en formato `YYYY-MM`.
-    pub mes_inicio: String,
+    /// Primer día del mes calendario desde el cual rige este presupuesto.
+    pub mes_inicio: NaiveDate,
 }
 
 impl PresupuestoMensual {
@@ -33,7 +34,7 @@ impl PresupuestoMensual {
         categoria: &Categoria,
         monto_limite: Decimal,
         umbral_porcentaje: Option<u8>,
-        mes_inicio: impl Into<String>,
+        mes_inicio: NaiveDate,
     ) -> Result<Self, ErrorDominio> {
         if categoria.tipo != TipoCategoria::Gasto {
             return Err(ErrorDominio::categoria_invalida(
@@ -46,8 +47,7 @@ impl PresupuestoMensual {
         let umbral = umbral_porcentaje.unwrap_or(UMBRAL_POR_DEFECTO);
         validar_umbral(umbral)?;
 
-        let mes_inicio = mes_inicio.into().trim().to_string();
-        validar_mes_yyyy_mm(&mes_inicio)?;
+        let mes_inicio = mes_inicio.with_day(1).unwrap_or(mes_inicio);
 
         Ok(Self {
             id_categoria: categoria.id.clone(),
@@ -62,9 +62,9 @@ impl PresupuestoMensual {
         evaluar_estado_presupuesto(gastado, self.monto_limite, self.umbral_porcentaje)
     }
 
-    /// Indica si este presupuesto aplica al mes `mes` (`YYYY-MM`).
-    pub fn aplica_a_mes(&self, mes: &str) -> bool {
-        mes >= self.mes_inicio.as_str()
+    /// Indica si este presupuesto aplica al mes de `fecha`.
+    pub fn aplica_a_mes(&self, fecha: NaiveDate) -> bool {
+        (fecha.year(), fecha.month()) >= (self.mes_inicio.year(), self.mes_inicio.month())
     }
 }
 
@@ -85,31 +85,6 @@ pub fn validar_umbral(umbral_porcentaje: u8) -> Result<(), ErrorDominio> {
             "El umbral de aviso debe estar entre 1 y 99.",
         ));
     }
-    Ok(())
-}
-
-pub fn validar_mes_yyyy_mm(mes: &str) -> Result<(), ErrorDominio> {
-    let bytes = mes.as_bytes();
-    let formato_valido = bytes.len() == 7
-        && bytes[4] == b'-'
-        && bytes[..4].iter().all(|b| b.is_ascii_digit())
-        && bytes[5..].iter().all(|b| b.is_ascii_digit());
-
-    if !formato_valido {
-        return Err(ErrorDominio::new(
-            "mes_inicio",
-            "El mes debe tener el formato YYYY-MM.",
-        ));
-    }
-
-    let mes_num: u8 = mes[5..7].parse().unwrap_or(0);
-    if !(1..=12).contains(&mes_num) {
-        return Err(ErrorDominio::new(
-            "mes_inicio",
-            "El mes debe estar entre 01 y 12.",
-        ));
-    }
-
     Ok(())
 }
 
@@ -145,22 +120,37 @@ mod tests {
         Categoria::nueva("salario", "Salario", TipoCategoria::Ingreso).unwrap()
     }
 
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
     #[test]
     fn presupuesto_valido_usa_umbral_80_por_defecto() {
-        let p = PresupuestoMensual::nuevo(&cat_gasto(), Decimal::new(50000, 2), None, "2026-12")
-            .unwrap();
+        let p = PresupuestoMensual::nuevo(
+            &cat_gasto(),
+            Decimal::new(50000, 2),
+            None,
+            fecha(2026, 12, 15),
+        )
+        .unwrap();
         assert_eq!(p.umbral_porcentaje, 80);
         assert_eq!(p.id_categoria, "alimentacion");
-        assert!(p.aplica_a_mes("2026-12"));
-        assert!(p.aplica_a_mes("2027-01"));
-        assert!(!p.aplica_a_mes("2026-11"));
+        assert_eq!(p.mes_inicio, fecha(2026, 12, 1));
+        assert!(p.aplica_a_mes(fecha(2026, 12, 1)));
+        assert!(p.aplica_a_mes(fecha(2026, 12, 20)));
+        assert!(p.aplica_a_mes(fecha(2027, 1, 5)));
+        assert!(!p.aplica_a_mes(fecha(2026, 11, 30)));
     }
 
     #[test]
     fn rechaza_categoria_de_ingreso() {
-        let err =
-            PresupuestoMensual::nuevo(&cat_ingreso(), Decimal::new(100, 0), None, "2026-12")
-                .unwrap_err();
+        let err = PresupuestoMensual::nuevo(
+            &cat_ingreso(),
+            Decimal::new(100, 0),
+            None,
+            fecha(2026, 12, 1),
+        )
+        .unwrap_err();
         assert_eq!(err.campo, "categoria");
         assert!(!err.mensaje.contains("INV-") && !err.mensaje.contains("RF-"));
     }
@@ -168,7 +158,9 @@ mod tests {
     #[test]
     fn rechaza_limite_cero_o_negativo_indicando_campo() {
         for limite in [Decimal::ZERO, Decimal::new(-10, 0)] {
-            let err = PresupuestoMensual::nuevo(&cat_gasto(), limite, None, "2026-12").unwrap_err();
+            let err =
+                PresupuestoMensual::nuevo(&cat_gasto(), limite, None, fecha(2026, 12, 1))
+                    .unwrap_err();
             assert_eq!(err.campo, "monto_limite");
         }
     }
@@ -180,7 +172,7 @@ mod tests {
                 &cat_gasto(),
                 Decimal::new(100, 0),
                 Some(umbral),
-                "2026-12",
+                fecha(2026, 12, 1),
             )
             .unwrap_err();
             assert_eq!(err.campo, "umbral_porcentaje");
@@ -188,18 +180,14 @@ mod tests {
     }
 
     #[test]
-    fn rechaza_mes_invalido_indicando_campo() {
-        for mes in ["2026-00", "2026-13", "26-12", "2026/12", ""] {
-            let err = PresupuestoMensual::nuevo(&cat_gasto(), Decimal::new(100, 0), None, mes)
-                .unwrap_err();
-            assert_eq!(err.campo, "mes_inicio");
-        }
-    }
-
-    #[test]
     fn evalua_estados_exactos_con_decimal() {
-        let p = PresupuestoMensual::nuevo(&cat_gasto(), Decimal::new(100, 0), Some(80), "2026-12")
-            .unwrap();
+        let p = PresupuestoMensual::nuevo(
+            &cat_gasto(),
+            Decimal::new(100, 0),
+            Some(80),
+            fecha(2026, 12, 1),
+        )
+        .unwrap();
 
         // < 80 -> EnOrden (incluye 79.99)
         assert_eq!(

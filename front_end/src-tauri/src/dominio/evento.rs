@@ -126,14 +126,14 @@ pub struct DatosPresupuestoDefinido {
     pub id_categoria: String,
     pub monto_limite: Decimal,
     pub umbral_porcentaje: u8,
-    pub mes_inicio: String,
+    pub mes_inicio: NaiveDate,
 }
 
 /// Datos asociados a la eliminación de un presupuesto desde `mes_inicio` en adelante.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatosPresupuestoEliminado {
     pub id_categoria: String,
-    pub mes_inicio: String,
+    pub mes_inicio: NaiveDate,
 }
 
 /// Evento inmutable del libro contable (Event Sourcing - INV-13, INV-04).
