@@ -1,6 +1,9 @@
 use serde::Serialize;
+use std::collections::HashMap;
 
+use crate::aplicacion::proyeccion_categorias::proyectar_categorias;
 use crate::aplicacion::puertos::{ErrorRepositorio, RepositorioLibro};
+use crate::dominio::categoria::Categoria;
 use crate::dominio::cuenta::Cuenta;
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::EventoLibro;
@@ -52,6 +55,10 @@ pub fn obtener_detalle_cuenta(
     let mut cuenta_opt: Option<Cuenta> = None;
     let mut movimientos: Vec<Movimiento> = Vec::new();
     let mut eventos = repo.listar_eventos()?;
+    let categorias_actuales: HashMap<String, Categoria> = proyectar_categorias(&eventos)
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
     EventoLibro::ordenar_en_sitio(&mut eventos);
 
     // Recorrer los eventos inmutables para recuperar la cuenta y sus movimientos
@@ -70,12 +77,18 @@ pub fn obtener_detalle_cuenta(
             }
             EventoLibro::MovimientoRegistrado { datos, .. } => {
                 if datos.id_cuenta == clean_id {
+                    let categoria = datos.categoria.map(|cat_evento| {
+                        categorias_actuales
+                            .get(&cat_evento.id)
+                            .cloned()
+                            .unwrap_or(cat_evento)
+                    });
                     movimientos.push(Movimiento {
                         id: datos.id_movimiento,
                         id_cuenta: datos.id_cuenta,
                         tipo: datos.tipo,
                         monto: datos.monto,
-                        categoria: datos.categoria,
+                        categoria,
                         fecha: datos.fecha,
                         descripcion: datos.descripcion,
                         id_movimiento_referenciado: None,
@@ -247,5 +260,66 @@ mod tests {
             panic!("Se esperaba error de dominio");
         };
         assert_eq!(e.campo, "id_cuenta");
+    }
+
+    #[test]
+    fn renombrar_categoria_actualiza_nombre_en_movimientos_ya_registrados() {
+        use crate::dominio::categoria::{Categoria, TipoCategoria};
+        use crate::dominio::evento::{DatosCategoriaCreada, DatosCategoriaRenombrada};
+
+        let mut repo = RepositorioLibroEnMemoria::nuevo();
+        crear_cuenta_base(&mut repo, "cta-1", "100,00");
+
+        repo.guardar(EventoLibro::nuevo_categoria_creada(
+            "evt-cat-1",
+            instante(2026, 10, 21, 10, 30, 0),
+            "disp-test",
+            DatosCategoriaCreada {
+                id_categoria: "sub-1".to_string(),
+                nombre: "Supermercado".to_string(),
+                tipo: TipoCategoria::Gasto,
+                id_padre: Some("alimentacion".to_string()),
+            },
+        ))
+        .unwrap();
+
+        repo.guardar(EventoLibro::nuevo_movimiento_registrado(
+            "evt-m1",
+            instante(2026, 10, 21, 11, 0, 0),
+            "disp-test",
+            DatosMovimientoRegistrado {
+                id_movimiento: "mov-1".to_string(),
+                id_cuenta: "cta-1".to_string(),
+                tipo: TipoMovimiento::Gasto,
+                monto: Monto::parse_movimiento("20,00", CodigoMoneda::USD, 2).unwrap(),
+                categoria: Some(Categoria {
+                    id: "sub-1".to_string(),
+                    nombre: "Supermercado".to_string(),
+                    tipo: TipoCategoria::Gasto,
+                    id_padre: Some("alimentacion".to_string()),
+                    archivada: false,
+                }),
+                fecha: fecha(2026, 10, 21),
+                descripcion: "Compra semanal".to_string(),
+            },
+        ))
+        .unwrap();
+
+        repo.guardar(EventoLibro::nuevo_categoria_renombrada(
+            "evt-ren-1",
+            instante(2026, 10, 22, 9, 0, 0),
+            "disp-test",
+            DatosCategoriaRenombrada {
+                id_categoria: "sub-1".to_string(),
+                nombre_nuevo: "Mercado".to_string(),
+            },
+        ))
+        .unwrap();
+
+        let detalle = obtener_detalle_cuenta(&repo, "cta-1").unwrap();
+        assert_eq!(
+            detalle.movimientos[0].categoria.as_ref().unwrap().nombre,
+            "Mercado"
+        );
     }
 }

@@ -4,15 +4,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::aplicacion::proyeccion_monedas::{
-    moneda_base_desde_eventos, tasas_activas_desde_eventos,
+    catalogo_desde_eventos, moneda_base_desde_eventos, tasas_activas_desde_eventos,
 };
-use crate::dominio::conversion::convertir_monto;
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::EventoLibro;
 use crate::dominio::moneda::CodigoMoneda;
 use crate::dominio::monto::Monto;
 use crate::dominio::movimiento::TipoMovimiento;
-use crate::dominio::tasa_cambio::HistorialTasas;
+use crate::dominio::tasa_cambio::{HistorialTasas, TasaAplicable};
 
 #[derive(Debug, Clone)]
 pub(crate) struct GastoProyectado {
@@ -88,13 +87,16 @@ pub(crate) fn proyectar_gastos_efectivos(eventos: &[EventoLibro]) -> Vec<GastoPr
 
 pub(crate) struct ContextoConversionMonedaBase {
     pub moneda_base: CodigoMoneda,
+    pub decimales_base: u32,
     pub historial_tasas: HistorialTasas,
 }
 
 pub(crate) fn construir_contexto_conversion(
     eventos: &[EventoLibro],
 ) -> Result<ContextoConversionMonedaBase, ErrorDominio> {
+    let catalogo = catalogo_desde_eventos(eventos)?;
     let moneda_base = moneda_base_desde_eventos(eventos);
+    let decimales_base = catalogo.decimales(&moneda_base)?;
     let tasas = tasas_activas_desde_eventos(eventos)?;
     let mut historial_tasas = HistorialTasas::nuevo();
     for t in tasas {
@@ -102,8 +104,39 @@ pub(crate) fn construir_contexto_conversion(
     }
     Ok(ContextoConversionMonedaBase {
         moneda_base,
+        decimales_base,
         historial_tasas,
     })
+}
+
+fn convertir_a_moneda_base(
+    monto: &Monto,
+    fecha: NaiveDate,
+    contexto: &ContextoConversionMonedaBase,
+) -> Result<Decimal, ErrorDominio> {
+    if monto.moneda == contexto.moneda_base {
+        return Ok(monto.cantidad);
+    }
+
+    match contexto
+        .historial_tasas
+        .obtener_tasa_vigente(monto.moneda, contexto.moneda_base, fecha)
+    {
+        Some(TasaAplicable::Directa(tasa)) => {
+            Ok((monto.cantidad * tasa.valor).round_dp(contexto.decimales_base))
+        }
+        Some(TasaAplicable::Inversa(tasa)) => {
+            let div = monto.cantidad.checked_div(tasa.valor).ok_or_else(|| {
+                ErrorDominio::tasa_invalida("División por cero al aplicar tasa inversa.")
+            })?;
+            Ok(div.round_dp(contexto.decimales_base))
+        }
+        None => Err(ErrorDominio::tasa_no_existente(
+            monto.moneda.as_str(),
+            contexto.moneda_base.as_str(),
+            fecha,
+        )),
+    }
 }
 
 pub(crate) fn sumar_gastos_en_moneda_base<'a>(
@@ -115,14 +148,9 @@ pub(crate) fn sumar_gastos_en_moneda_base<'a>(
     let mut vistas: HashSet<(String, String, NaiveDate)> = HashSet::new();
 
     for gasto in gastos {
-        match convertir_monto(
-            &gasto.monto,
-            contexto.moneda_base,
-            gasto.fecha,
-            &contexto.historial_tasas,
-        ) {
-            Ok(convertido) => {
-                total += convertido.cantidad;
+        match convertir_a_moneda_base(&gasto.monto, gasto.fecha, contexto) {
+            Ok(cantidad_convertida) => {
+                total += cantidad_convertida;
             }
             Err(err) => {
                 let clave = (
