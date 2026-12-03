@@ -339,8 +339,15 @@ pub async fn obtener_perfil_propio() -> Result<crate::infraestructura::cliente_a
 }
 
 #[tauri::command]
-pub fn cerrar_sesion() -> Result<(), String> {
-    crate::infraestructura::cliente_auth::borrar_token_keyring()
+pub async fn cerrar_sesion(
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    coordinador: State<'_, CoordinadorSesion>,
+) -> Result<(), String> {
+    crate::infraestructura::servicio_sesion::cerrar_sesion(
+        &repositorio,
+        &coordinador,
+    )
+    .await
 }
 
 #[tauri::command]

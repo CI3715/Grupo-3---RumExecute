@@ -5,6 +5,7 @@ pub mod cliente_sync;
 pub mod gestor_libros;
 pub mod memoria_repo;
 pub mod serializador_libro;
+pub mod servicio_sesion;
 pub mod sistema;
 pub mod sqlite_repo;
 pub mod transporte_carpeta;
