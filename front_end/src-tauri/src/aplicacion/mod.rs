@@ -1,6 +1,7 @@
 pub mod buscar_usuario;
 pub mod cambiar_moneda_base;
 pub mod cerrar_sesion;
+pub mod consultar_gasto_por_categoria;
 pub mod consultar_patrimonio;
 pub mod corregir_movimiento;
 pub mod crear_categoria;
