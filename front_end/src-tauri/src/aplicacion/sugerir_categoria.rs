@@ -274,4 +274,65 @@ mod tests {
             duracion.as_millis()
         );
     }
+
+    #[test]
+    fn aprendizaje_cuando_usuario_corrige_sugerencia_del_diccionario() {
+        let reloj = RelojFijo(Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).single().unwrap());
+        let mut repo = RepositorioLibroEnMemoria::nuevo();
+        let mut ids = IdsSecuenciales { contador: 0 };
+
+        repo.guardar(EventoLibro::nuevo_cuenta_creada(
+            "evt-cta-1",
+            reloj.ahora(),
+            "disp-a",
+            DatosCuentaCreada {
+                id_cuenta: "cta-1".to_string(),
+                nombre: "Efectivo".to_string(),
+                tipo: TipoCuenta::Efectivo,
+                moneda: CodigoMoneda::USD,
+                saldo_inicial: Monto::new(Decimal::new(100000, 2), CodigoMoneda::USD),
+            },
+        ))
+        .unwrap();
+
+        // Inicialmente "farmacia" propone "salud" por diccionario de fábrica
+        let inicial = sugerir_categoria(
+            &repo,
+            EntradaSugerirCategoria {
+                texto: "farmacia".to_string(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(inicial.id_categoria, "salud");
+        assert_eq!(inicial.origen, OrigenSugerencia::DiccionarioFabrica);
+
+        // El usuario decide cambiar la categoría a "servicios" antes de confirmar el gasto
+        registrar_movimiento(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-1".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "10,00".to_string(),
+                categoria: "servicios".to_string(),
+                fecha: "2026-12-01".to_string(),
+                descripcion: "Farmacia".to_string(),
+            },
+        )
+        .unwrap();
+
+        // La próxima vez gana la elección del usuario sobre el diccionario
+        let posterior = sugerir_categoria(
+            &repo,
+            EntradaSugerirCategoria {
+                texto: "farmacia".to_string(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(posterior.id_categoria, "servicios");
+        assert_eq!(posterior.origen, OrigenSugerencia::CoincidenciaExacta);
+    }
 }

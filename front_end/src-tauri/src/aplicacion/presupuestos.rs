@@ -326,7 +326,7 @@ pub fn consultar_presupuestos_mes(
 
 /// Evalúa si un gasto recién agregado hizo cruzar por primera vez el umbral o el límite
 /// de algún presupuesto aplicable (directo sobre su categoría o sobre su categoría padre).
-pub(crate) fn evaluar_cruces_presupuesto_tras_gasto(
+pub fn evaluar_cruces_presupuesto_tras_gasto(
     eventos_antes: &[EventoLibro],
     eventos_despues: &[EventoLibro],
     fecha_gasto: NaiveDate,
@@ -429,6 +429,151 @@ pub(crate) fn evaluar_cruces_presupuesto_tras_gasto(
     Ok(avisos)
 }
 
+/// Evalúa cruces de umbral o límite producidos entre dos instantáneas de eventos del libro
+/// (útil al aplicar lotes de partes de gastos de grupo en sincronización - RF-PRE-03).
+pub fn evaluar_cruces_presupuesto_entre_estados(
+    eventos_antes: &[EventoLibro],
+    eventos_despues: &[EventoLibro],
+) -> Result<Vec<AvisoPresupuestoDto>, ErrorDominio> {
+    let ids_previos: HashSet<&str> = eventos_antes.iter().map(|e| e.id()).collect();
+    let mut meses_afectados: Vec<NaiveDate> = Vec::new();
+    let mut categorias_tocadas: HashSet<String> = HashSet::new();
+
+    for ev in eventos_despues {
+        if ids_previos.contains(ev.id()) {
+            continue;
+        }
+        match ev {
+            EventoLibro::MovimientoRegistrado { datos, .. } => {
+                if datos.tipo == crate::dominio::movimiento::TipoMovimiento::Gasto {
+                    let mes = NaiveDate::from_ymd_opt(datos.fecha.year(), datos.fecha.month(), 1)
+                        .unwrap_or(datos.fecha);
+                    if !meses_afectados.contains(&mes) {
+                        meses_afectados.push(mes);
+                    }
+                    let id_cat = datos
+                        .categoria
+                        .as_ref()
+                        .map(|c| c.id.clone())
+                        .unwrap_or_else(|| "otros_gastos".to_string());
+                    categorias_tocadas.insert(id_cat);
+                }
+            }
+            EventoLibro::GastoDeGrupoAplicado { datos, .. } => {
+                let f = datos.fecha.date_naive();
+                let mes = NaiveDate::from_ymd_opt(f.year(), f.month(), 1).unwrap_or(f);
+                if !meses_afectados.contains(&mes) {
+                    meses_afectados.push(mes);
+                }
+                categorias_tocadas.insert("otros_gastos".to_string());
+            }
+            _ => {}
+        }
+    }
+
+    if meses_afectados.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let categorias = proyectar_categorias(eventos_despues);
+    let mut ids_presupuestos_candidatos = categorias_tocadas.clone();
+    for id_cat in &categorias_tocadas {
+        if let Some(cat) = categorias.iter().find(|c| &c.id == id_cat) {
+            if let Some(id_padre) = &cat.id_padre {
+                ids_presupuestos_candidatos.insert(id_padre.clone());
+            }
+        }
+    }
+
+    let gastos_antes = proyectar_gastos_efectivos(eventos_antes);
+    let gastos_despues = proyectar_gastos_efectivos(eventos_despues);
+    let ctx_antes = construir_contexto_conversion(eventos_antes)?;
+    let ctx_despues = construir_contexto_conversion(eventos_despues)?;
+
+    let mut avisos = Vec::new();
+    for mes in meses_afectados {
+        let presupuestos = proyectar_presupuestos_para_mes(eventos_despues, mes, &categorias);
+        let clave_mes = (mes.year(), mes.month());
+
+        for id_cat in &ids_presupuestos_candidatos {
+            let Some(presupuesto) = presupuestos.get(id_cat) else {
+                continue;
+            };
+            let Some(cat) = categorias.iter().find(|c| &c.id == id_cat) else {
+                continue;
+            };
+
+            let ids_cubiertos = ids_cubiertos_por_categoria(id_cat, &categorias);
+            let (Some(gastado_antes), _) = sumar_gastos_en_moneda_base(
+                gastos_antes.iter().filter(|g| {
+                    (g.fecha.year(), g.fecha.month()) == clave_mes
+                        && ids_cubiertos.contains(&g.id_categoria)
+                }),
+                &ctx_antes,
+            ) else {
+                continue;
+            };
+            let (Some(gastado_despues), _) = sumar_gastos_en_moneda_base(
+                gastos_despues.iter().filter(|g| {
+                    (g.fecha.year(), g.fecha.month()) == clave_mes
+                        && ids_cubiertos.contains(&g.id_categoria)
+                }),
+                &ctx_despues,
+            ) else {
+                continue;
+            };
+
+            let estado_antes = presupuesto.evaluar_estado(gastado_antes);
+            let estado_despues = presupuesto.evaluar_estado(gastado_despues);
+            let porcentaje =
+                calcular_porcentaje_redondeado(gastado_despues, presupuesto.monto_limite);
+
+            match (estado_antes, estado_despues) {
+                (
+                    EstadoPresupuesto::EnOrden | EstadoPresupuesto::CercaDelLimite,
+                    EstadoPresupuesto::Excedido { monto_excedido },
+                ) => {
+                    avisos.push(AvisoPresupuestoDto {
+                        id_categoria: cat.id.clone(),
+                        nombre_categoria: cat.nombre.clone(),
+                        tipo_aviso: TipoAvisoPresupuesto::LimiteExcedido,
+                        moneda_base: ctx_despues.moneda_base.to_string(),
+                        monto_limite: presupuesto.monto_limite,
+                        monto_gastado: gastado_despues,
+                        umbral_porcentaje: presupuesto.umbral_porcentaje,
+                        porcentaje_consumido: porcentaje,
+                        monto_excedido: Some(monto_excedido),
+                        mensaje: format!(
+                            "Excediste el presupuesto de '{}' por {} {}.",
+                            cat.nombre, monto_excedido, ctx_despues.moneda_base
+                        ),
+                    });
+                }
+                (EstadoPresupuesto::EnOrden, EstadoPresupuesto::CercaDelLimite) => {
+                    avisos.push(AvisoPresupuestoDto {
+                        id_categoria: cat.id.clone(),
+                        nombre_categoria: cat.nombre.clone(),
+                        tipo_aviso: TipoAvisoPresupuesto::UmbralAlcanzado,
+                        moneda_base: ctx_despues.moneda_base.to_string(),
+                        monto_limite: presupuesto.monto_limite,
+                        monto_gastado: gastado_despues,
+                        umbral_porcentaje: presupuesto.umbral_porcentaje,
+                        porcentaje_consumido: porcentaje,
+                        monto_excedido: None,
+                        mensaje: format!(
+                            "Alcanzaste el {}% de tu presupuesto en '{}'.",
+                            porcentaje, cat.nombre
+                        ),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    Ok(avisos)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,7 +604,7 @@ mod tests {
     impl GeneradorId for IdsSecuenciales {
         fn nuevo_id(&mut self) -> String {
             self.contador += 1;
-            format!("id-{}", self.contador)
+            format!("id-{:04}", self.contador)
         }
     }
 
@@ -834,5 +979,201 @@ mod tests {
         )
         .unwrap();
         assert!(r5.avisos_presupuesto.is_empty());
+    }
+
+    #[test]
+    fn ejemplo_oficial_seccion_2_2_4_the_budget_flow() {
+        use crate::aplicacion::cambiar_moneda_base::cambiar_moneda_base;
+        use crate::aplicacion::dto::CambiarMonedaBaseDto;
+
+        let reloj = RelojFijo(Utc.with_ymd_and_hms(2026, 11, 25, 12, 0, 0).single().unwrap());
+        let (mut repo, mut ids) = setup_con_cuentas(reloj.ahora());
+
+        // Moneda base VES y tasa 01/11: 1 USD = 887,00 VES
+        cambiar_moneda_base(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            CambiarMonedaBaseDto {
+                nuevo_codigo: "VES".to_string(),
+            },
+        )
+        .unwrap();
+        registrar_tasa(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            RegistrarTasaDto {
+                origen: "USD".to_string(),
+                destino: "VES".to_string(),
+                valor: "887.00".to_string(),
+                fecha_vigencia: "2026-11-01".to_string(),
+                fuente: "BCV".to_string(),
+            },
+        )
+        .unwrap();
+
+        // Subcategorías de Alimentación: Mercado, Restaurantes, Delivery
+        let sub_mercado = crear_subcategoria(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaCrearSubcategoria {
+                id_padre: "alimentacion".to_string(),
+                nombre: "Mercado".to_string(),
+            },
+        )
+        .unwrap();
+        let sub_rest = crear_subcategoria(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaCrearSubcategoria {
+                id_padre: "alimentacion".to_string(),
+                nombre: "Restaurantes".to_string(),
+            },
+        )
+        .unwrap();
+        let sub_delivery = crear_subcategoria(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaCrearSubcategoria {
+                id_padre: "alimentacion".to_string(),
+                nombre: "Delivery".to_string(),
+            },
+        )
+        .unwrap();
+
+        // Límite 60.000,00 Bs para Alimentación en noviembre, umbral 80%
+        definir_presupuesto(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaDefinirPresupuesto {
+                id_categoria: "alimentacion".to_string(),
+                monto_limite: Decimal::new(6000000, 2),
+                umbral_porcentaje: Some(80),
+                mes_inicio: Some("2026-11".to_string()),
+            },
+        )
+        .unwrap();
+
+        // 03/11 Mercado del sábado: 20.000,00 Bs -> 33%, En orden, sin aviso
+        let g1 = registrar_movimiento_con_avisos(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-ves".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "20000,00".to_string(),
+                categoria: sub_mercado.id.clone(),
+                fecha: "2026-11-03".to_string(),
+                descripcion: "Mercado del sábado".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(g1.avisos_presupuesto.is_empty());
+
+        // 10/11 Pizza con amigos: $30,00 -> 26.610,00 Bs -> Acumulado 46.610,00 (78%), En orden
+        let g2 = registrar_movimiento_con_avisos(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-usd".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "30,00".to_string(),
+                categoria: sub_rest.id,
+                fecha: "2026-11-10".to_string(),
+                descripcion: "Pizza con amigos".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(g2.avisos_presupuesto.is_empty());
+        let p_10 = consultar_presupuestos_mes(
+            &repo,
+            &reloj,
+            EntradaConsultarPresupuestosMes {
+                mes: Some("2026-11".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(p_10[0].gastado, Some(Decimal::new(4661000, 2)));
+        assert_eq!(p_10[0].porcentaje_consumido, Some(78));
+        assert_eq!(p_10[0].estado, Some(EstadoPresupuesto::EnOrden));
+
+        // 15/11 Delivery de sushi: 5.000,00 Bs -> Acumulado 51.610,00 (86%), Cerca del límite (aviso)
+        let g3 = registrar_movimiento_con_avisos(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-ves".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "5000,00".to_string(),
+                categoria: sub_delivery.id,
+                fecha: "2026-11-15".to_string(),
+                descripcion: "Delivery de sushi".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(g3.avisos_presupuesto.len(), 1);
+        assert_eq!(
+            g3.avisos_presupuesto[0].tipo_aviso,
+            TipoAvisoPresupuesto::UmbralAlcanzado
+        );
+        assert_eq!(g3.avisos_presupuesto[0].porcentaje_consumido, 86);
+
+        // 20/11 Se registra tasa nueva 1 USD = 900,00 VES -> el avance NO cambia (sigue 51.610,00)
+        registrar_tasa(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            RegistrarTasaDto {
+                origen: "USD".to_string(),
+                destino: "VES".to_string(),
+                valor: "900.00".to_string(),
+                fecha_vigencia: "2026-11-20".to_string(),
+                fuente: "BCV".to_string(),
+            },
+        )
+        .unwrap();
+        let p_20 = consultar_presupuestos_mes(
+            &repo,
+            &reloj,
+            EntradaConsultarPresupuestosMes {
+                mes: Some("2026-11".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(p_20[0].gastado, Some(Decimal::new(5161000, 2)));
+
+        // 22/11 Mercado: 9.000,00 Bs -> Acumulado 60.610,00 (101%), Excedido por 610,00 (aviso)
+        let g4 = registrar_movimiento_con_avisos(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-ves".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "9000,00".to_string(),
+                categoria: sub_mercado.id,
+                fecha: "2026-11-22".to_string(),
+                descripcion: "Mercado".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(g4.avisos_presupuesto.len(), 1);
+        assert_eq!(
+            g4.avisos_presupuesto[0].tipo_aviso,
+            TipoAvisoPresupuesto::LimiteExcedido
+        );
+        assert_eq!(g4.avisos_presupuesto[0].porcentaje_consumido, 101);
+        assert_eq!(
+            g4.avisos_presupuesto[0].monto_excedido,
+            Some(Decimal::new(61000, 2))
+        );
     }
 }
