@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 
+use crate::infraestructura::sqlite_repo::RepositorioLibroSqlite;
+
 const NOMBRE_LIBRO_LOCAL: &str = "cuentas_claras_libro.db";
 const CARPETA_LIBROS: &str = "libros_usuarios";
 const ARCHIVO_METADATOS: &str = "perfil_activo.json";
@@ -12,6 +14,74 @@ const ARCHIVO_METADATOS: &str = "perfil_activo.json";
 pub struct MetadatosPerfil {
     pub libro_local_reclamado_por: Option<String>,
     pub reclamo_en_curso: Option<String>,
+}
+
+pub struct EstadoLibros {
+    directorio_datos: PathBuf,
+    perfil_activo: Option<String>,
+    repositorio: Option<RepositorioLibroSqlite>,
+}
+
+impl EstadoLibros {
+    pub fn nuevo(directorio_datos: PathBuf) -> Result<Self, String> {
+        let ruta = resolver_ruta_para_usuario(&directorio_datos, None)?;
+
+        let repositorio = RepositorioLibroSqlite::abrir(&ruta)
+            .map_err(|e| e.0)?;
+
+        Ok(Self {
+            directorio_datos,
+            perfil_activo: None,
+            repositorio: Some(repositorio),
+        })
+    }
+
+    pub fn repositorio(&self) -> Result<&RepositorioLibroSqlite, String> {
+        self.repositorio
+            .as_ref()
+            .ok_or_else(|| "No hay un libro activo disponible.".to_string())
+    }
+
+    pub fn repositorio_mut(&mut self) -> Result<&mut RepositorioLibroSqlite, String> {
+        self.repositorio
+            .as_mut()
+            .ok_or_else(|| "No hay un libro activo disponible.".to_string())
+    }
+
+    pub fn perfil_activo(&self) -> Option<&str> {
+        self.perfil_activo.as_deref()
+    }
+
+    pub fn cambiar_perfil(&mut self, usuario_id: Option<&str>) -> Result<(), String> {
+        // Si ya estamos utilizando ese perfil, no hacemos nada.
+        if self.perfil_activo.as_deref() == usuario_id && self.repositorio.is_some() {
+            return Ok(());
+        }
+
+        // Validar el ID antes de cerrar la conexión.
+        if let Some(id) = usuario_id {
+            sanitizar_usuario_id(id)?;
+        }
+
+        // Retirar y cerrar el repositorio anterior.
+        let repositorio_anterior = self.repositorio.take();
+        drop(repositorio_anterior);
+
+        // Resolver el nuevo libro. Esto puede reclamar el libro local.
+        let ruta = resolver_ruta_para_usuario(
+            &self.directorio_datos,
+            usuario_id,
+        )?;
+
+        // Abrir el repositorio correspondiente al nuevo perfil.
+        let repositorio = RepositorioLibroSqlite::abrir(&ruta)
+            .map_err(|e| e.0)?;
+
+        self.repositorio = Some(repositorio);
+        self.perfil_activo = usuario_id.map(str::to_string);
+
+        Ok(())
+    }
 }
 
 /// Comprueba que un identificador de usuario sea seguro para usarlo
