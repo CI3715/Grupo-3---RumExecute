@@ -150,6 +150,55 @@ fn preparar_libro_para_traslado(ruta: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn recuperar_reclamo_pendiente(
+    dir_datos: &Path,
+    metadatos: &mut MetadatosPerfil,
+) -> Result<(), String> {
+    let Some(usuario_id) = metadatos.reclamo_en_curso.clone() else {
+        return Ok(());
+    };
+
+    let ruta_local = ruta_libro_local(dir_datos);
+    let ruta_usuario = ruta_libro_usuario(dir_datos, &usuario_id)?;
+
+    match (ruta_local.exists(), ruta_usuario.exists()) {
+        // El libro todavía no fue trasladado.
+        (true, false) => {
+            fs::create_dir_all(
+                ruta_usuario.parent().ok_or("Ruta inválida")?
+            )
+            .map_err(|e| format!("Error creando directorio: {e}"))?;
+
+            preparar_libro_para_traslado(&ruta_local)?;
+
+            fs::rename(&ruta_local, &ruta_usuario)
+                .map_err(|e| format!("Error recuperando reclamo: {e}"))?;
+        }
+
+        // El traslado terminó, pero faltó actualizar los metadatos.
+        (false, true) => {}
+
+        // Estado ambiguo: no debemos sobrescribir ningún libro.
+        (true, true) => {
+            return Err(
+                "Existen ambos libros durante un reclamo pendiente.".into()
+            );
+        }
+
+        // No podemos determinar dónde quedó el libro.
+        (false, false) => {
+            return Err(
+                "No se encontró el libro de un reclamo pendiente.".into()
+            );
+        }
+    }
+
+    metadatos.libro_local_reclamado_por = Some(usuario_id);
+    metadatos.reclamo_en_curso = None;
+
+    guardar_metadatos_perfil(dir_datos, metadatos)
+}
+
 // Determina qué archivo SQLite corresponde a un usuario, y si es necesario reclama
 // el libro local existente
 pub fn resolver_ruta_para_usuario(
@@ -159,6 +208,12 @@ pub fn resolver_ruta_para_usuario(
     // Si el directorio donde se almacenarán los libros no existe, lo crea
     fs::create_dir_all(dir_datos)
         .map_err(|e| format!("Error creando directorio de datos: {e}"))?;
+
+    let mut metadatos = leer_metadatos_perfil(dir_datos)?;
+
+    // Recupera reclamos pendientes ANTES de sleccionar el perfil, incluso estando en
+    // modo invitado
+    recuperar_reclamo_pendiente(dir_datos, &mut metadatos)?;
 
     // Verifica si hay un usuario autenticado. Si no, retorna directamente cuentas_claras_libro.db
     let Some(usuario_id) = usuario_id else {
@@ -174,38 +229,9 @@ pub fn resolver_ruta_para_usuario(
     )
     .map_err(|e| format!("Error creando carpeta de usuarios: {e}"))?;
 
-    let mut metadatos = leer_metadatos_perfil(dir_datos)?;
-
-    // Recuperar un traslado interrumpido.
-    if let Some(ref pendiente) = metadatos.reclamo_en_curso {
-        if pendiente != &id {
-            return Err(format!(
-                "Hay un reclamo pendiente del usuario '{pendiente}'."
-            ));
-        }
-
-        if !ruta_usuario.exists() {
-            if !ruta_local.exists() {
-                return Err("No se encontró el libro pendiente de traslado.".into());
-            }
-
-            preparar_libro_para_traslado(&ruta_local)?;
-            fs::rename(&ruta_local, &ruta_usuario)
-                .map_err(|e| format!("Error trasladando el libro: {e}"))?;
-        }
-
-        metadatos.libro_local_reclamado_por = Some(id);
-        metadatos.reclamo_en_curso = None;
-        guardar_metadatos_perfil(dir_datos, &metadatos)?;
-
-        return Ok(ruta_usuario);
-    }
-
     // Si alguien ya reclamó el libro local,
     // o el usuario ya tiene uno propio, no trasladamos nada.
-    if metadatos.libro_local_reclamado_por.is_some()
-        || ruta_usuario.exists()
-    {
+    if metadatos.libro_local_reclamado_por.is_some() || ruta_usuario.exists() {
         return Ok(ruta_usuario);
     }
 
@@ -318,6 +344,72 @@ mod tests {
         assert_eq!(ruta_ana, ruta_ana_nueva);
 
         let metadatos = leer_metadatos_perfil(&dir).unwrap();
+        assert_eq!(
+            metadatos.libro_local_reclamado_por.as_deref(),
+            Some("ana")
+        );
+        assert!(metadatos.reclamo_en_curso.is_none());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recupera_reclamo_interrumpido_sin_sesion() {
+        let dir = std::env::temp_dir().join(format!(
+            "cuentas_claras_recuperacion_{}",
+            uuid::Uuid::new_v4()
+        ));
+
+        fs::create_dir_all(&dir).unwrap();
+
+        let ruta_local = ruta_libro_local(&dir);
+        let ruta_ana = ruta_libro_usuario(&dir, "ana").unwrap();
+
+        fs::create_dir_all(ruta_ana.parent().unwrap()).unwrap();
+
+        // Simular que SQLite ya fue trasladado.
+        {
+            let conexion = rusqlite::Connection::open(&ruta_local).unwrap();
+            conexion.execute_batch(
+                "CREATE TABLE prueba (valor TEXT);
+                 INSERT INTO prueba VALUES ('datos originales');"
+            ).unwrap();
+        }
+
+        fs::rename(&ruta_local, &ruta_ana).unwrap();
+
+        // Simular que la aplicación se cerró antes de
+        // completar la actualización de metadatos.
+        guardar_metadatos_perfil(
+            &dir,
+            &MetadatosPerfil {
+                libro_local_reclamado_por: None,
+                reclamo_en_curso: Some("ana".into()),
+            },
+        )
+        .unwrap();
+
+        // La app arranca SIN sesión.
+        let ruta_invitado =
+            resolver_ruta_para_usuario(&dir, None).unwrap();
+
+        assert_eq!(ruta_invitado, ruta_local);
+
+        // El libro de Ana sigue intacto.
+        assert!(ruta_ana.exists());
+
+        let conexion = rusqlite::Connection::open(&ruta_ana).unwrap();
+
+        let valor: String = conexion
+            .query_row("SELECT valor FROM prueba", [], |fila| fila.get(0))
+            .unwrap();
+
+        assert_eq!(valor, "datos originales");
+        drop(conexion);
+
+        // La recuperación completó los metadatos.
+        let metadatos = leer_metadatos_perfil(&dir).unwrap();
+
         assert_eq!(
             metadatos.libro_local_reclamado_por.as_deref(),
             Some("ana")
