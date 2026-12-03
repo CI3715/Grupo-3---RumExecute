@@ -1,5 +1,6 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use chrono::{NaiveDate, DateTime, Utc};
 use std::fmt;
 
 use super::errores::ErrorDominio;
@@ -31,7 +32,7 @@ impl fmt::Display for ParMonedas {
 pub struct TasaCambio {
     pub par: ParMonedas,
     pub valor: Decimal,
-    pub fecha: String,
+    pub fecha: NaiveDate,
     pub fuente: String,
 }
 
@@ -40,9 +41,9 @@ impl TasaCambio {
         origen: CodigoMoneda,
         destino: CodigoMoneda,
         valor: Decimal,
-        fecha: &str,
+        fecha: NaiveDate,
         fuente: &str,
-        momento_actual_utc: &str,
+        momento_actual_utc: DateTime<Utc>,
     ) -> Result<Self, ErrorDominio> {
         let par = ParMonedas::nuevo(origen, destino)?;
 
@@ -72,7 +73,7 @@ impl TasaCambio {
         Ok(Self {
             par,
             valor,
-            fecha: fecha.trim().to_string(),
+            fecha: fecha,
             fuente: fuente.trim().to_string(),
         })
     }
@@ -103,18 +104,20 @@ impl HistorialTasas {
         &'a self,
         origen: CodigoMoneda,
         destino: CodigoMoneda,
-        fecha_consulta: &str,
+        fecha_consulta: NaiveDate,
     ) -> Option<TasaAplicable<'a>> {
         let mut mejor_tasa: Option<TasaAplicable> = None;
-        let mut mejor_fecha = "";
+        let mut mejor_fecha: Option<NaiveDate> = None;
 
         for tasa in &self.tasas {
-            if tasa.fecha.as_str() <= fecha_consulta && tasa.fecha.as_str() >= mejor_fecha {
+            if tasa.fecha <= fecha_consulta
+                && mejor_fecha.is_none_or(|fecha| tasa.fecha >= fecha)
+            {
                 if tasa.par.origen == origen && tasa.par.destino == destino {
-                    mejor_fecha = tasa.fecha.as_str();
+                    mejor_fecha = Some(tasa.fecha);
                     mejor_tasa = Some(TasaAplicable::Directa(tasa));
                 } else if tasa.par.origen == destino && tasa.par.destino == origen {
-                    mejor_fecha = tasa.fecha.as_str();
+                    mejor_fecha = Some(tasa.fecha);
                     mejor_tasa = Some(TasaAplicable::Inversa(tasa));
                 }
             }
@@ -123,7 +126,7 @@ impl HistorialTasas {
         mejor_tasa
     }
 
-    pub fn eliminar_tasa(&mut self, par: ParMonedas, fecha: &str, fuente: &str) -> bool {
+    pub fn eliminar_tasa(&mut self, par: ParMonedas, fecha: NaiveDate, fuente: &str) -> bool {
         let len_inicial = self.tasas.len();
         self.tasas
             .retain(|t| !(t.par == par && t.fecha == fecha && t.fuente == fuente));
@@ -145,9 +148,28 @@ mod tests {
     use super::*;
     use rust_decimal::Decimal;
     use std::str::FromStr;
+    use chrono::TimeZone;
 
-    // Constantes auxiliares para las pruebas
-    const MOMENTO_ACTUAL: &str = "2026-10-30T12:00:00.000Z";
+    fn instante_actual() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(
+            2026,
+            10,
+            30,
+            12,
+            0,
+            0,
+        )
+        .single()
+        .unwrap()
+    }
+
+    fn fecha(
+        anio: i32,
+        mes: u32,
+        dia:u32,
+    ) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
 
     #[test]
     fn test_par_monedas_exitoso() {
@@ -171,15 +193,15 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             valor,
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .expect("Debería crear la tasa correctamente");
 
         assert_eq!(tasa.par.origen, CodigoMoneda::USD);
         assert_eq!(tasa.valor, valor);
-        assert_eq!(tasa.fecha, "2026-10-28");
+        assert_eq!(tasa.fecha, fecha(2026, 10, 28));
         assert_eq!(tasa.fuente, "BCV");
     }
 
@@ -190,9 +212,9 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             valor_cero,
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap_err();
         assert_eq!(err_cero.campo, "valor");
@@ -202,9 +224,9 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             valor_neg,
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap_err();
         assert_eq!(err_neg.campo, "valor");
@@ -217,9 +239,9 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             valor_excesivo,
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap_err();
         assert!(err.mensaje.contains("8 decimales"));
@@ -232,9 +254,9 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             valor,
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "   ",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap_err();
         assert!(err.mensaje.contains("fuente"));
@@ -247,9 +269,9 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             valor,
-            "2026-10-31", // Posterior al MOMENTO_ACTUAL elegido (30 de octubre de 2026)
+            fecha(2026, 10, 31), // Posterior al instante_actual() elegido (30 de octubre de 2026)
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap_err();
         assert_eq!(err.campo, "fecha");
@@ -263,18 +285,18 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             Decimal::from_str("30.0").unwrap(),
-            "2026-10-25",
+            fecha(2026, 10, 25),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap();
         let tasa_nueva = TasaCambio::nueva(
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             Decimal::from_str("35.0").unwrap(),
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap();
 
@@ -282,12 +304,12 @@ mod tests {
         historial.registrar(tasa_nueva);
 
         let encontrada = historial
-            .obtener_tasa_vigente(CodigoMoneda::USD, CodigoMoneda::VES, "2026-10-29")
+            .obtener_tasa_vigente(CodigoMoneda::USD, CodigoMoneda::VES, fecha(2026, 10, 29))
             .unwrap();
 
         match encontrada {
             TasaAplicable::Directa(t) => {
-                assert_eq!(t.fecha, "2026-10-28");
+                assert_eq!(t.fecha, fecha(2026, 10, 28));
                 assert_eq!(t.valor, Decimal::from_str("35.0").unwrap());
             }
             _ => panic!("Debería ser una tasa directa"),
@@ -303,18 +325,18 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             Decimal::from_str("36.0").unwrap(),
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV_Manana",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap();
         let tasa_tarde = TasaCambio::nueva(
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             Decimal::from_str("36.5").unwrap(),
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV_Tarde",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap();
 
@@ -322,7 +344,7 @@ mod tests {
         historial.registrar(tasa_tarde);
 
         let encontrada = historial
-            .obtener_tasa_vigente(CodigoMoneda::USD, CodigoMoneda::VES, "2026-10-28")
+            .obtener_tasa_vigente(CodigoMoneda::USD, CodigoMoneda::VES, fecha(2026, 10, 28))
             .unwrap();
 
         match encontrada {
@@ -345,16 +367,16 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             Decimal::from_str("36.5").unwrap(),
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "BCV",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap();
         historial.registrar(tasa_base);
 
         // Consultamos VES -> USD (Debe devolver la inversa automáticamente)
         let encontrada = historial
-            .obtener_tasa_vigente(CodigoMoneda::VES, CodigoMoneda::USD, "2026-10-29")
+            .obtener_tasa_vigente(CodigoMoneda::VES, CodigoMoneda::USD, fecha(2026, 10, 29))
             .unwrap();
 
         match encontrada {
@@ -376,16 +398,16 @@ mod tests {
             CodigoMoneda::USD,
             CodigoMoneda::VES,
             Decimal::from_str("36.5").unwrap(),
-            "2026-10-28",
+            fecha(2026, 10, 28),
             "ErrorHumano",
-            MOMENTO_ACTUAL,
+            instante_actual(),
         )
         .unwrap();
         historial.registrar(tasa);
 
         assert_eq!(historial.tasas.len(), 1);
 
-        let eliminada = historial.eliminar_tasa(par, "2026-10-28", "ErrorHumano");
+        let eliminada = historial.eliminar_tasa(par, fecha(2026, 10, 28), "ErrorHumano");
         assert!(eliminada);
         assert_eq!(historial.tasas.len(), 0);
     }

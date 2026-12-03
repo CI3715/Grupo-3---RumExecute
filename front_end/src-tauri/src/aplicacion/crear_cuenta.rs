@@ -105,14 +105,17 @@ mod tests {
     use super::*;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use rust_decimal::Decimal;
+    use chrono::{DateTime, TimeZone, Utc};
 
     // ---------- Dobles de prueba (reloj e ids reproducibles) ----------
 
     struct RelojFijo;
 
     impl Reloj for RelojFijo {
-        fn ahora(&self) -> String {
-            "2026-10-14T20:00:00Z".to_string()
+        fn ahora(&self) -> DateTime<Utc> {
+            Utc.with_ymd_and_hms(2026, 10, 14, 20, 0, 0)
+                .single()
+                .unwrap()
         }
     }
 
@@ -196,7 +199,12 @@ mod tests {
             panic!("Se esperaba CuentaCreada");
         };
         assert_eq!(tipo, "cuenta_creada");
-        assert_eq!(momento_registro, "2026-10-14T20:00:00Z");
+        assert_eq!(
+            momento_registro,
+            &Utc.with_ymd_and_hms(2026, 10, 14, 20, 0, 0)
+                .single()
+                .unwrap()
+        );
         assert_eq!(dispositivo_origen, "dispositivo-local");
         assert_eq!(datos.id_cuenta, cuenta.id);
         assert_eq!(datos.nombre, "Ahorros");

@@ -106,7 +106,7 @@ pub fn obtener_detalle_cuenta(
                         tipo: TipoMovimiento::Gasto,
                         monto: datos.monto,
                         categoria: None,
-                        fecha: datos.fecha,
+                        fecha: datos.fecha.date_naive(),
                         descripcion: format!("{} · {}", datos.nombre_grupo, datos.concepto),
                         id_movimiento_referenciado: None,
                         es_gasto_grupo: true,
@@ -114,6 +114,12 @@ pub fn obtener_detalle_cuenta(
                 }
             }
             EventoLibro::CategoriaCreada { .. }
+            // TODO [E9-M3]
+            | EventoLibro::CategoriaRenombrada { .. }
+            | EventoLibro::CategoriaArchivada { .. }
+            | EventoLibro::CategoriaEliminada { .. }
+            | EventoLibro::PresupuestoDefinido { .. }
+            | EventoLibro::PresupuestoEliminado { .. }
             | EventoLibro::TasaRegistrada { .. }
             | EventoLibro::TasaEliminada { .. }
             | EventoLibro::MonedaBaseCambiada { .. }
@@ -166,6 +172,24 @@ mod tests {
     use crate::dominio::moneda::CodigoMoneda;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use rust_decimal::Decimal;
+    use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+    
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32,
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+            .single()
+            .unwrap()
+    }
 
     fn crear_cuenta_base(repo: &mut RepositorioLibroEnMemoria, id_cuenta: &str, saldo: &str) {
         let datos = DatosCuentaCreada {
@@ -177,7 +201,7 @@ mod tests {
         };
         repo.guardar(EventoLibro::nuevo_cuenta_creada(
             "evt-c1",
-            "2026-10-21T10:00:00Z",
+            instante(2026, 10, 21, 10, 0, 0),
             "disp-test",
             datos,
         ))
@@ -196,12 +220,12 @@ mod tests {
             tipo: TipoMovimiento::Gasto,
             monto: Monto::parse_movimiento("30,00", CodigoMoneda::USD, 2).unwrap(),
             categoria: None,
-            fecha: "2026-10-21".to_string(),
+            fecha: fecha(2026, 10, 21),
             descripcion: "Comida".to_string(),
         };
         repo.guardar(EventoLibro::nuevo_movimiento_registrado(
             "evt-m1",
-            "2026-10-21T11:00:00Z",
+            instante(2026, 10, 21, 11, 0, 0),
             "disp-test",
             datos_gasto,
         ))

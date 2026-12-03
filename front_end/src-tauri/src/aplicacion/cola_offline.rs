@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use chrono::{DateTime, Utc};
 
 // --- DTOs ---
 
@@ -25,7 +26,7 @@ pub struct OperacionGastoOffline {
     pub tipo_division: String,
     pub participantes: Vec<String>,
     pub valores_json: Option<String>,
-    pub creado_en: String,
+    pub creado_en: DateTime<Utc>,
     pub estado: String, // "PENDIENTE", "ERROR"
     pub ultimo_error: Option<String>,
 }
@@ -68,7 +69,7 @@ impl<'a> EncolarGastoOffline<'a> {
     pub fn ejecutar(
         &mut self,
         entrada: EntradaEncolarGastoDto,
-        momento_actual: &str,
+        momento_actual: DateTime<Utc>,
     ) -> Result<OperacionGastoOffline, String> {
         if entrada.grupo_id.trim().is_empty() {
             return Err("El id del grupo es obligatorio".into());
@@ -94,7 +95,7 @@ impl<'a> EncolarGastoOffline<'a> {
             tipo_division: entrada.tipo_division,
             participantes: entrada.participantes,
             valores_json: entrada.valores_json,
-            creado_en: momento_actual.to_string(),
+            creado_en: momento_actual,
             estado: "PENDIENTE".to_string(),
             ultimo_error: None,
         };
@@ -162,6 +163,20 @@ impl<'a> DespacharColaOffline<'a> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    use chrono::TimeZone;
+
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32,
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+            .single()
+            .unwrap()
+    }
 
     struct MockRepoCola {
         cola: Vec<OperacionGastoOffline>,
@@ -220,7 +235,7 @@ mod tests {
             valores_json: None,
         };
 
-        let op = caso_uso.ejecutar(entrada, "2026-11-22T15:00:00Z").unwrap();
+        let op = caso_uso.ejecutar(entrada, instante(2026, 11, 22, 15, 0, 0)).unwrap();
 
         assert_eq!(op.estado, "PENDIENTE");
         assert!(!op.idempotency_key.is_empty());
@@ -240,7 +255,7 @@ mod tests {
             tipo_division: "IGUALES".into(),
             participantes: vec!["u-1".into()],
             valores_json: None,
-            creado_en: "2026-11-22T10:00:00Z".into(),
+            creado_en: instante(2026, 11, 22, 10, 0, 0),
             estado: "PENDIENTE".into(),
             ultimo_error: None,
         };
@@ -254,7 +269,7 @@ mod tests {
             tipo_division: "IGUALES".into(),
             participantes: vec!["u-1".into()],
             valores_json: None,
-            creado_en: "2026-11-22T11:00:00Z".into(),
+            creado_en: instante(2026, 11, 22, 11, 0, 0),
             estado: "PENDIENTE".into(),
             ultimo_error: None,
         };
@@ -289,7 +304,7 @@ mod tests {
             tipo_division: "PORCENTAJES".into(),
             participantes: vec!["u-1".into()],
             valores_json: None,
-            creado_en: "2026-11-22T10:00:00Z".into(),
+            creado_en: instante(2026, 11, 22, 10, 0, 0),
             estado: "PENDIENTE".into(),
             ultimo_error: None,
         };
@@ -303,7 +318,7 @@ mod tests {
             tipo_division: "IGUALES".into(),
             participantes: vec!["u-1".into()],
             valores_json: None,
-            creado_en: "2026-11-22T11:00:00Z".into(),
+            creado_en: instante(2026, 11, 22, 11, 0, 0),
             estado: "PENDIENTE".into(),
             ultimo_error: None,
         };

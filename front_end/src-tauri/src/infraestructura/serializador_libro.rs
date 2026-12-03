@@ -1,3 +1,5 @@
+use chrono::{DateTime, Utc};
+
 use crate::aplicacion::puertos::sincronizacion::{
     DocumentoLibro, ErrorFormatoLibro, SerializadorLibro, VERSION_FORMATO_LIBRO,
 };
@@ -33,10 +35,10 @@ impl SerializadorLibro for SerializadorTextoLibro {
             ));
         }
 
-        let fecha = documento.fecha_exportacion.trim();
-        if fecha.is_empty() || fecha.contains('\n') || fecha.contains('\r') {
-            return Err(ErrorFormatoLibro::ArchivoMalformado);
-        }
+        let fecha = documento.fecha_exportacion.to_rfc3339_opts(
+            chrono::SecondsFormat::AutoSi,
+            true
+        );
 
         if documento.cantidad_eventos != documento.eventos.len() {
             return Err(ErrorFormatoLibro::ArchivoMalformado);
@@ -80,14 +82,13 @@ impl SerializadorLibro for SerializadorTextoLibro {
         }
 
         let linea_fecha = lineas.next().ok_or(ErrorFormatoLibro::ArchivoMalformado)?;
-        let fecha_exportacion = linea_fecha
+        let fecha_texto = linea_fecha
             .strip_prefix(PREFIJO_FECHA)
             .ok_or(ErrorFormatoLibro::ArchivoMalformado)?
-            .trim()
-            .to_string();
-        if fecha_exportacion.is_empty() {
-            return Err(ErrorFormatoLibro::ArchivoMalformado);
-        }
+            .trim();
+        let fecha_exportacion = DateTime::parse_from_rfc3339(fecha_texto)
+            .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)?
+            .with_timezone(&Utc);
 
         let linea_cantidad = lineas.next().ok_or(ErrorFormatoLibro::ArchivoMalformado)?;
         let cantidad_str = linea_cantidad
@@ -142,6 +143,24 @@ mod tests {
     use crate::dominio::movimiento::TipoMovimiento;
     use crate::dominio::tasa_cambio::ParMonedas;
     use rust_decimal::Decimal;
+    use chrono::{NaiveDate, TimeZone};
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    fn instante(
+        anio: i32,
+        mes: u32,
+        dia: u32,
+        hora: u32,
+        minuto: u32,
+        segundo: u32,
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+            .single()
+            .unwrap()
+    }
 
     fn crear_todas_las_variantes() -> Vec<EventoLibro> {
         let usd = CodigoMoneda::USD;
@@ -152,7 +171,7 @@ mod tests {
         vec![
             EventoLibro::nuevo_cuenta_creada(
                 "evt-1",
-                "2026-11-25T10:00:00Z",
+                instante(2026, 11, 25, 10, 0, 0),
                 "disp-a",
                 DatosCuentaCreada {
                     id_cuenta: "cta-1".to_string(),
@@ -164,17 +183,18 @@ mod tests {
             ),
             EventoLibro::nuevo_categoria_creada(
                 "evt-2",
-                "2026-11-25T10:01:00Z",
+                instante(2026, 11, 25, 10, 1, 0),
                 "disp-a",
                 DatosCategoriaCreada {
                     id_categoria: "cat-1".to_string(),
                     nombre: "Alimentación".to_string(),
                     tipo: TipoCategoria::Gasto,
+                    id_padre: None,
                 },
             ),
             EventoLibro::nuevo_movimiento_registrado(
                 "evt-3",
-                "2026-11-25T10:02:00Z",
+                instante(2026, 11, 25, 10, 2, 0),
                 "disp-a",
                 DatosMovimientoRegistrado {
                     id_movimiento: "mov-1".to_string(),
@@ -182,13 +202,13 @@ mod tests {
                     tipo: TipoMovimiento::Gasto,
                     monto: Monto::new(Decimal::new(1550, 2), usd.clone()),
                     categoria: Some(cat),
-                    fecha: "2026-11-25".to_string(),
+                    fecha: fecha(2026, 11, 25),
                     descripcion: "Almuerzo, café y \"propina\"".to_string(),
                 },
             ),
             EventoLibro::nuevo_movimiento_corregido(
                 "evt-4",
-                "2026-11-25T10:03:00Z",
+                instante(2026, 11, 25, 10, 3, 0),
                 "disp-a",
                 DatosMovimientoCorregido {
                     id_ajuste: "adj-1".to_string(),
@@ -197,35 +217,35 @@ mod tests {
                     monto_ajuste: Monto::new(Decimal::new(50, 2), usd.clone()),
                     monto_original: Monto::new(Decimal::new(1550, 2), usd.clone()),
                     monto_nuevo: Monto::new(Decimal::new(1500, 2), usd.clone()),
-                    fecha: "2026-11-25".to_string(),
+                    fecha: fecha(2026, 11, 25),
                     descripcion: "Ajuste por error".to_string(),
                 },
             ),
             EventoLibro::nuevo_tasa_registrada(
                 "evt-5",
-                "2026-11-25T10:04:00Z",
+                instante(2026, 11, 25, 10, 4, 0),
                 "disp-a",
                 DatosTasaRegistrada {
                     par_monedas: par,
                     valor: Decimal::new(4550, 2),
-                    fecha: "2026-11-25".to_string(),
+                    fecha: fecha(2026, 11, 25),
                     fuente: "BCV".to_string(),
                 },
             ),
             EventoLibro::nuevo_tasa_eliminada(
                 "evt-6",
-                "2026-11-25T10:05:00Z",
+                instante(2026, 11, 25, 10, 5, 0),
                 "disp-a",
                 DatosTasaEliminada {
                     par_monedas: par,
-                    fecha: "2026-11-25".to_string(),
+                    fecha: fecha(2026, 11, 25),
                     fuente: "BCV".to_string(),
                     id_tasa: Some("tasa-1".to_string()),
                 },
             ),
             EventoLibro::nuevo_moneda_base_cambiada(
                 "evt-7",
-                "2026-11-25T10:06:00Z",
+                instante(2026, 11, 25, 10, 6, 0),
                 "disp-a",
                 DatosMonedaBaseCambiada {
                     nueva_moneda: ves,
@@ -233,7 +253,7 @@ mod tests {
             ),
             EventoLibro::nuevo_moneda_creada(
                 "evt-8",
-                "2026-11-25T10:07:00Z",
+                instante(2026, 11, 25, 10, 7, 0),
                 "disp-a",
                 DatosMonedaCreada {
                     codigo: CodigoMoneda::parse("EUR").unwrap(),
@@ -243,7 +263,7 @@ mod tests {
                 },
             ),
             EventoLibro::nuevo_gasto_de_grupo_aplicado(
-                "2026-11-25T10:08:00Z",
+                instante(2026, 11, 25, 10, 8, 0),
                 "disp-a",
                 DatosGastoDeGrupoAplicado {
                     id_evento_servidor: "srv-evt-1".to_string(),
@@ -254,7 +274,7 @@ mod tests {
                     gasto_id: "gasto-1".to_string(),
                     concepto: "Hotel".to_string(),
                     monto: Monto::new(Decimal::new(3333, 2), usd),
-                    fecha: "2026-11-25".to_string(),
+                    fecha: instante(2026, 11, 25, 10, 8, 0),
                 },
             )
             .unwrap(),
@@ -265,7 +285,7 @@ mod tests {
     fn round_trip_todas_las_variantes_de_evento() {
         let serializador = SerializadorTextoLibro::nuevo();
         let eventos = crear_todas_las_variantes();
-        let doc = DocumentoLibro::nuevo("2026-11-25T18:00:00Z", eventos.clone());
+        let doc = DocumentoLibro::nuevo(instante(2026, 11, 25, 18, 0, 0), eventos.clone());
 
         let texto = serializador.serializar(&doc).expect("Debe serializar");
         let lineas: Vec<&str> = texto.lines().collect();
@@ -284,7 +304,7 @@ mod tests {
     #[test]
     fn round_trip_libro_vacio() {
         let serializador = SerializadorTextoLibro::nuevo();
-        let doc = DocumentoLibro::nuevo("2026-11-25T18:00:00Z", vec![]);
+        let doc = DocumentoLibro::nuevo(instante(2026, 11, 25, 18, 0, 0), vec![]);
 
         let texto = serializador.serializar(&doc).unwrap();
         let recuperado = serializador.deserializar(&texto).unwrap();
@@ -322,7 +342,7 @@ SIN_SEPARADOR
     fn rechaza_si_cantidad_eventos_no_coincide() {
         let serializador = SerializadorTextoLibro::nuevo();
         let doc = DocumentoLibro::nuevo(
-            "2026-11-25T18:00:00Z",
+            instante(2026, 11, 25, 18, 0, 0),
             vec![crear_todas_las_variantes().remove(0)],
         );
         let texto = serializador.serializar(&doc).unwrap();
@@ -343,6 +363,22 @@ CANTIDAD_EVENTOS: 1
 {\"clase_evento\":\"NoExiste\"}
 ";
         let err = serializador.deserializar(contenido).unwrap_err();
+        assert_eq!(err, ErrorFormatoLibro::ArchivoMalformado);
+    }
+
+    #[test]
+    fn rechaza_fecha_exportacion_invalida() {
+        let serializador = SerializadorTextoLibro::nuevo();
+
+        let contenido = "\
+CUENTAS_CLARAS_LIBRO v1
+FECHA_EXPORTACION: fecha-invalida
+CANTIDAD_EVENTOS: 0
+---
+";
+
+        let err = serializador.deserializar(contenido).unwrap_err();
+
         assert_eq!(err, ErrorFormatoLibro::ArchivoMalformado);
     }
 }

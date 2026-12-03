@@ -32,6 +32,8 @@ pub fn listar_categorias(
                     id: datos.id_categoria,
                     nombre: datos.nombre,
                     tipo: datos.tipo,
+                    id_padre: datos.id_padre,
+                    archivada: false,
                 });
             }
         }
@@ -54,6 +56,7 @@ mod tests {
     use super::*;
     use crate::dominio::evento::DatosCategoriaCreada;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
+    use chrono::{TimeZone, Utc};
 
     #[test]
     fn devuelve_categorias_de_fabrica_mas_creadas() {
@@ -66,12 +69,15 @@ mod tests {
         // Agregamos una categoría creada
         let evento = EventoLibro::nuevo_categoria_creada(
             "evt-cat",
-            "2026-10-24T12:00:00Z",
+            Utc.with_ymd_and_hms(2026, 10, 24, 12, 0, 0)
+                .single()
+                .unwrap(),
             "disp-local",
             DatosCategoriaCreada {
                 id_categoria: "cripto".to_string(),
                 nombre: "Criptomonedas".to_string(),
                 tipo: TipoCategoria::Ingreso,
+                id_padre: None,
             },
         );
         repo.guardar(evento).unwrap();

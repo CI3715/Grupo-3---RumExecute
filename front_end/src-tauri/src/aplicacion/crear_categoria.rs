@@ -67,6 +67,8 @@ pub fn crear_categoria(
                 id: datos.id_categoria,
                 nombre: datos.nombre,
                 tipo: datos.tipo,
+                id_padre: datos.id_padre,
+                archivada: false,
             });
         }
     }
@@ -83,6 +85,7 @@ pub fn crear_categoria(
         id_categoria,
         nombre: categoria.nombre.clone(),
         tipo,
+        id_padre: None,
     };
 
     let evento = EventoLibro::nuevo_categoria_creada(
@@ -101,11 +104,14 @@ pub fn crear_categoria(
 mod tests {
     use super::*;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
+    use chrono::{DateTime, TimeZone, Utc};
 
     struct RelojFijo;
     impl Reloj for RelojFijo {
-        fn ahora(&self) -> String {
-            "2026-10-24T12:00:00Z".to_string()
+        fn ahora(&self) -> DateTime<Utc> {
+            Utc.with_ymd_and_hms(2026, 10, 24, 12, 0, 0)
+                .single()
+                .unwrap()
         }
     }
 

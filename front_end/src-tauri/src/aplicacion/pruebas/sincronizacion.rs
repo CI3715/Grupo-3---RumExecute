@@ -1,3 +1,5 @@
+use chrono::{DateTime, TimeZone, Utc};
+
 use crate::aplicacion::exportar_libro::{
     exportar_libro, EntradaExportarLibro, ErrorExportarLibro,
 };
@@ -17,7 +19,12 @@ use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
 use crate::infraestructura::transporte_memoria::TransporteMemoria;
 
 const FRASE: &str = "frase-de-prueba-segura";
-const FECHA: &str = "2026-11-25T18:00:00.000Z";
+
+fn instante() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 25, 18, 0, 0)
+        .single()
+        .unwrap()
+}
 
 struct FormatoJson;
 
@@ -92,8 +99,8 @@ impl AlmacenSecretosSincronizacion for SecretosPrueba {
 struct RelojFijo;
 
 impl Reloj for RelojFijo {
-    fn ahora(&self) -> String {
-        FECHA.to_string()
+    fn ahora(&self) -> DateTime<Utc> {
+        instante()
     }
 }
 
@@ -110,7 +117,7 @@ impl GeneradorId for IdsSecuenciales {
 fn evento_cuenta(id_evento: &str, id_cuenta: &str, nombre: &str) -> EventoLibro {
     EventoLibro::nuevo_cuenta_creada(
         id_evento,
-        FECHA,
+        instante(),
         "dispositivo-prueba",
         DatosCuentaCreada {
             id_cuenta: id_cuenta.to_string(),
@@ -198,7 +205,7 @@ fn importar_es_idempotente_y_rechaza_version_antes_de_modificar_el_libro() {
     let serializador = FormatoJson;
     let cifrador = CifradorPrueba;
     let documento = DocumentoLibro::nuevo(
-        FECHA,
+        instante(),
         vec![evento_cuenta("evento-1", "cuenta-1", "Ahorros")],
     );
     let archivo = serializador.serializar(&documento).unwrap().into_bytes();
@@ -235,7 +242,7 @@ fn importar_rechaza_carga_invalida_antes_de_modificar_el_libro() {
     let serializador = FormatoJson;
     let evento_invalido = evento_cuenta("evento-invalido", "cuenta-1", "   ");
     let archivo = serializador
-        .serializar(&DocumentoLibro::nuevo(FECHA, vec![evento_invalido]))
+        .serializar(&DocumentoLibro::nuevo(instante(), vec![evento_invalido]))
         .unwrap()
         .into_bytes();
     let mut repo = RepositorioLibroEnMemoria::nuevo();
@@ -259,7 +266,7 @@ fn importar_archivo_cifrado_rechaza_frase_incorrecta_sin_tocar_el_libro() {
     let cifrador = CifradorPrueba;
     let texto = serializador
         .serializar(&DocumentoLibro::nuevo(
-            FECHA,
+            instante(),
             vec![evento_cuenta("evento-1", "cuenta-1", "Ahorros")],
         ))
         .unwrap();
@@ -303,7 +310,7 @@ fn importar_reporta_conflictos_y_conserva_eventos_locales() {
 
     let archivo = serializador
         .serializar(&DocumentoLibro::nuevo(
-            FECHA,
+            instante(),
             vec![
                 evento_cuenta("evento-1", "cuenta-remota", "Cuenta conflictiva"),
                 evento_cuenta("evento-2", "cuenta-remota-2", "Cuenta nueva"),

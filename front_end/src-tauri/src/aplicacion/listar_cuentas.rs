@@ -78,6 +78,7 @@ mod tests {
     use crate::dominio::evento::DatosCuentaCreada;
     use crate::dominio::moneda::CodigoMoneda;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
+    use chrono::{TimeZone, Utc};
 
     fn monto(texto: &str, moneda: CodigoMoneda, decimales: u32) -> Monto {
         Monto::parse_saldo_inicial(texto, moneda, decimales).unwrap()
@@ -98,7 +99,14 @@ mod tests {
             moneda,
             saldo_inicial: monto(saldo, moneda, decimales),
         };
-        EventoLibro::nuevo_cuenta_creada(id_evento, "2026-10-14T20:00:00Z", "disp-test", datos)
+        EventoLibro::nuevo_cuenta_creada(
+            id_evento,
+            Utc.with_ymd_and_hms(2026, 10, 14, 20, 0, 0)
+                .single()
+                .unwrap(),
+            "disp-test",
+            datos
+        )
     }
 
     #[test]

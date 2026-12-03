@@ -1,3 +1,5 @@
+use chrono::{NaiveDate};
+
 use crate::aplicacion::puertos::{ErrorRepositorio, GeneradorId, Reloj, RepositorioLibro};
 use crate::dominio::categoria::{catalogo_categorias, Categoria};
 use crate::dominio::cuenta::Cuenta;
@@ -46,6 +48,13 @@ pub fn registrar_movimiento(
 ) -> Result<Movimiento, ErrorRegistrarMovimiento> {
     let momento_actual_utc = reloj.ahora();
 
+    let fecha = NaiveDate::parse_from_str(entrada.fecha.trim(), "%Y-%m-%d")
+        .map_err(|_| {
+            ErrorDominio::fecha_invalida(
+                "La fecha del movimiento debe tener el formato YYYY-MM-DD y ser válida.",
+            )
+        })?;
+
     // Reconstruir la cuenta afectada, el catálogo de monetas y el de categorías (fábrica + creadas)
     let mut cuenta_opt: Option<Cuenta> = None;
     let mut catalogo_monedas = CatalogoMonedas::nuevo();
@@ -81,6 +90,8 @@ pub fn registrar_movimiento(
                     id: datos.id_categoria,
                     nombre: datos.nombre,
                     tipo: datos.tipo,
+                    id_padre: datos.id_padre,
+                    archivada: false,
                 });
             }
             _ => {}
@@ -109,9 +120,9 @@ pub fn registrar_movimiento(
             &cuenta,
             monto,
             &entrada.categoria,
-            &entrada.fecha,
+            fecha,
             entrada.descripcion,
-            &momento_actual_utc,
+            momento_actual_utc,
             &categorias_disponibles,
         )?,
         "ingreso" => Movimiento::nuevo_ingreso_con_catalogo(
@@ -119,9 +130,9 @@ pub fn registrar_movimiento(
             &cuenta,
             monto,
             &entrada.categoria,
-            &entrada.fecha,
+            fecha,
             entrada.descripcion,
-            &momento_actual_utc,
+            momento_actual_utc,
             &categorias_disponibles,
         )?,
         _ => {
@@ -166,11 +177,14 @@ mod tests {
     use crate::dominio::movimiento::TipoMovimiento;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use rust_decimal::Decimal;
+    use chrono::{TimeZone, DateTime, Utc};
 
     struct RelojFijo;
     impl Reloj for RelojFijo {
-        fn ahora(&self) -> String {
-            "2026-10-21T12:00:00Z".to_string()
+        fn ahora(&self) -> DateTime<Utc> {
+            Utc.with_ymd_and_hms(2026, 10, 21, 12, 0, 0)
+                .single()
+                .unwrap()
         }
     }
 
@@ -203,7 +217,9 @@ mod tests {
             };
             repo.guardar(EventoLibro::nuevo_cuenta_creada(
                 "evt-init",
-                "2026-10-21T10:00:00Z",
+                Utc.with_ymd_and_hms(2026, 10, 21, 10, 0, 0)
+                    .single()
+                    .unwrap(),
                 "disp-test",
                 datos_cuenta,
             ))
@@ -381,12 +397,15 @@ mod tests {
         p.repo
             .guardar(EventoLibro::nuevo_categoria_creada(
                 "evt-cat",
-                "2026-10-21T10:00:00Z",
+                Utc.with_ymd_and_hms(2026, 10, 21, 10, 0, 0)
+                    .single()
+                    .unwrap(),
                 "disp",
                 DatosCategoriaCreada {
                     id_categoria: "cursos_online".to_string(),
                     nombre: "Cursos Online".to_string(),
                     tipo: TipoCategoria::Gasto,
+                    id_padre: None,
                 },
             ))
             .unwrap();
@@ -421,5 +440,27 @@ mod tests {
         };
         assert_eq!(e.campo, "categoria");
         assert!(e.mensaje.contains("no puede ser utilizada"));
+    }
+
+    #[test]
+    fn rechaza_fecha_con_formato_invalido() {
+        let mut p = Prueba::nueva();
+    
+        let err = p
+            .registrar(entrada(
+                "cta-principal",
+                "gasto",
+                "10,00",
+                "Alimentación",
+                "2026-02-30",
+            ))
+            .expect_err("Debe rechazar una fecha inexistente");
+        
+        let ErrorRegistrarMovimiento::Validacion(e) = err else {
+            panic!("Se esperaba error de validación");
+        };
+    
+        assert_eq!(e.campo, "fecha");
+        assert_eq!(p.repo.listar_eventos().unwrap().len(), 1);
     }
 }

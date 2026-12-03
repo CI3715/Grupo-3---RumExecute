@@ -7,6 +7,7 @@ use crate::dominio::moneda::Moneda;
 use crate::dominio::monto::Monto;
 use crate::dominio::movimiento::{Movimiento, TipoMovimiento};
 use serde::{Deserialize, Serialize};
+use chrono::NaiveDate;
 
 /// Entrada del usuario para corregir un movimiento erróneo mediante un ajuste.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +43,14 @@ pub fn corregir_movimiento(
     entrada: EntradaCorregirMovimiento,
 ) -> Result<Movimiento, ErrorCorregirMovimiento> {
     let momento_actual_utc = reloj.ahora();
+    let fecha = NaiveDate::parse_from_str(
+        entrada.fecha.trim(),
+        "%Y-%m-%d"
+    ).map_err(|_| {
+        ErrorDominio::fecha_invalida(
+            "La fecha del movimiento debe tener el formato YYYY-MM-DD y ser válida.",
+        )
+    })?;
 
     // Reconstruir el estado leyendo los eventos del libro
     let mut catalogo = CatalogoMonedas::nuevo();
@@ -96,7 +105,7 @@ pub fn corregir_movimiento(
                     tipo: TipoMovimiento::Gasto,
                     monto: datos.monto,
                     categoria: None,
-                    fecha: datos.fecha,
+                    fecha: datos.fecha.date_naive(),
                     descripcion: format!("{} · {}", datos.nombre_grupo, datos.concepto),
                     id_movimiento_referenciado: None,
                     es_gasto_grupo: true,
@@ -151,9 +160,9 @@ pub fn corregir_movimiento(
         cuenta,
         &movimiento_original,
         &monto_correcto,
-        &entrada.fecha,
+        fecha,
         entrada.descripcion,
-        &momento_actual_utc,
+        momento_actual_utc,
     )?;
 
     // Construir el evento de Event Sourcing (INV-04, INV-13)
@@ -193,11 +202,14 @@ mod tests {
     use crate::dominio::movimiento::TipoMovimiento;
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use rust_decimal::Decimal;
+    use chrono::{DateTime, TimeZone, Utc};
 
     struct RelojFijo;
     impl Reloj for RelojFijo {
-        fn ahora(&self) -> String {
-            "2026-10-21T14:00:00Z".to_string()
+        fn ahora(&self) -> DateTime<Utc> {
+            Utc.with_ymd_and_hms(2026, 10, 21, 14, 0, 0)
+                .single()
+                .unwrap()
         }
     }
 
@@ -231,7 +243,9 @@ mod tests {
             };
             repo.guardar(EventoLibro::nuevo_cuenta_creada(
                 "evt-1",
-                "2026-10-21T10:00:00Z",
+                Utc.with_ymd_and_hms(2026, 10, 21, 10, 0, 0)
+                    .single()
+                    .unwrap(),
                 "disp-test",
                 datos_cuenta,
             ))
@@ -324,11 +338,15 @@ mod tests {
             gasto_id: "gasto-srv-1".to_string(),
             concepto: "Cena grupal".to_string(),
             monto: Monto::new(Decimal::new(6000, 2), CodigoMoneda::USD),
-            fecha: "2026-10-21".to_string(),
+            fecha: Utc.with_ymd_and_hms(2026, 10, 21, 12, 0, 0)
+                    .single()
+                    .unwrap(),
         };
         p.repo
             .guardar(EventoLibro::nuevo_gasto_de_grupo_aplicado(
-                "2026-10-21T12:00:00Z",
+                Utc.with_ymd_and_hms(2026, 10, 21, 12, 0, 0)
+                    .single()
+                    .unwrap(),
                 "disp-test",
                 datos_gasto,
             ).unwrap())

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use chrono::NaiveDate;
 use thiserror::Error;
 
 /// Representa un error de validación en la capa de dominio.
@@ -110,7 +111,7 @@ impl ErrorDominio {
     }
 
     // conversion.rs
-    pub fn tasa_no_existente(origen: &str, destino: &str, fecha: &str) -> Self {
+    pub fn tasa_no_existente(origen: &str, destino: &str, fecha: NaiveDate) -> Self {
         Self::new(
             "tasa_no_existente",
             format!(
@@ -192,6 +193,14 @@ pub fn validar_frase_paso(frase: &str) -> Result<(), ErrorDominio> {
 mod tests {
     use super::*;
 
+    fn fecha(
+        anio: i32,
+        mes: u32,
+        dia:u32,
+    ) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
     #[test]
     fn errores_dominio_son_legibles_y_sin_codigos_internos() {
         let muestras = vec![
@@ -201,7 +210,7 @@ mod tests {
             ErrorDominio::simbolo_moneda_invalido(),
             ErrorDominio::decimales_moneda_invalido(),
             ErrorDominio::monedas_iguales("USD"),
-            ErrorDominio::tasa_no_existente("USD", "EUR", "2026-11-25"),
+            ErrorDominio::tasa_no_existente("USD", "EUR", fecha(2026, 11, 25)),
             ErrorDominio::cuenta_no_encontrada("cta-1"),
             ErrorDominio::version_formato_no_soportada("99", "1"),
             ErrorDominio::evento_mal_formado("La línea del evento no tiene el formato esperado."),

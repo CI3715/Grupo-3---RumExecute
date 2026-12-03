@@ -1,3 +1,4 @@
+use chrono::{DateTime, TimeZone, Utc};
 use std::cell::Cell;
 use std::path::PathBuf;
 
@@ -14,10 +15,10 @@ use crate::aplicacion::registrar_tasa::registrar_tasa;
 use crate::dominio::evento::EventoLibro;
 use crate::infraestructura::sqlite_repo::RepositorioLibroSqlite;
 
-struct Reloj2026(Cell<&'static str>);
+struct Reloj2026(Cell<DateTime<Utc>>);
 impl Reloj for Reloj2026 {
-    fn ahora(&self) -> String {
-        self.0.get().to_string()
+    fn ahora(&self) -> DateTime<Utc> {
+        self.0.get()
     }
 }
 
@@ -30,6 +31,19 @@ impl GeneradorId for Ids {
 }
 
 const T1: &str = "2026-10-20";
+
+fn instante(
+    anio: i32,
+    mes: u32,
+    dia: u32,
+    hora: u32,
+    minuto: u32,
+    segundo: u32,
+) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+        .single()
+        .unwrap()
+}
 
 fn ruta_temporal(nombre: &str) -> PathBuf {
     let ruta = std::env::temp_dir().join(format!("cc_e4_{}_{}.db", nombre, std::process::id()));
@@ -58,7 +72,7 @@ fn poblar(repo: &mut RepositorioLibroSqlite, reloj: &Reloj2026, ids: &mut Ids) -
         };
         crear_cuenta(repo, reloj, ids, e).unwrap();
     }
-    reloj.0.set("2026-12-01T12:00:00Z");
+    reloj.0.set(instante(2026, 12, 1, 12, 0, 0));
 
     // MonedaCreada
     crear_moneda(
@@ -140,7 +154,7 @@ fn poblar(repo: &mut RepositorioLibroSqlite, reloj: &Reloj2026, ids: &mut Ids) -
 #[test]
 fn eventos_nuevos_son_inmutables_en_sqlite() {
     let ruta = ruta_temporal("inmutables");
-    let reloj = Reloj2026(Cell::new("2026-10-01T12:00:00Z"));
+    let reloj = Reloj2026(Cell::new(instante(2026, 10, 1, 12, 0, 0)));
     let mut ids = Ids(0);
     let mut repo = RepositorioLibroSqlite::abrir(&ruta).unwrap();
     poblar(&mut repo, &reloj, &mut ids);
@@ -201,7 +215,7 @@ fn eventos_nuevos_son_inmutables_en_sqlite() {
 #[test]
 fn escenario_2_3_sobre_sqlite_persiste_al_reabrir() {
     let ruta = ruta_temporal("reabrir");
-    let reloj = Reloj2026(Cell::new("2026-10-01T12:00:00Z"));
+    let reloj = Reloj2026(Cell::new(instante(2026, 10, 1, 12, 0, 0)));
     let mut ids = Ids(0);
 
     let id_mala = {

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use chrono::{DateTime, Utc};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,16 +11,16 @@ pub const VERSION_FORMATO_LIBRO: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentoLibro {
     pub version_formato: u32,
-    pub fecha_exportacion: String,
+    pub fecha_exportacion: DateTime<Utc>,
     pub cantidad_eventos: usize,
     pub eventos: Vec<EventoLibro>,
 }
 
 impl DocumentoLibro {
-    pub fn nuevo(fecha_exportacion: impl Into<String>, eventos: Vec<EventoLibro>) -> Self {
+    pub fn nuevo(fecha_exportacion: DateTime<Utc>, eventos: Vec<EventoLibro>) -> Self {
         Self {
             version_formato: VERSION_FORMATO_LIBRO,
-            fecha_exportacion: fecha_exportacion.into(),
+            fecha_exportacion: fecha_exportacion,
             cantidad_eventos: eventos.len(),
             eventos,
         }
@@ -150,13 +151,13 @@ pub trait RepositorioLibroSincronizable: RepositorioLibro {
         id_lote: &str,
         dispositivo_origen: &str,
         direccion: DireccionLoteSincronizacion,
-        fecha: &str,
+        fecha: DateTime<Utc>,
     ) -> Result<(), ErrorRepositorio>;
 
     /// Persiste la última sincronización exitosa junto con los IDs que ya están en el destino.
     fn registrar_sincronizacion_exitosa(
         &mut self,
         ids_eventos_remotos: &[String],
-        fecha: &str,
+        fecha: DateTime<Utc>,
     ) -> Result<(), ErrorRepositorio>;
 }
