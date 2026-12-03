@@ -142,8 +142,11 @@ fn preparar_libro_para_traslado(ruta: &Path) -> Result<(), String> {
         let auxiliar = PathBuf::from(format!("{}{sufijo}", ruta.display()));
 
         if auxiliar.exists() {
-            fs::remove_file(&auxiliar)
-                .map_err(|e| format!("Error limpiando archivo SQLite: {e}"))?;
+            return Err(format!(
+                "El archivo auxiliar {} todavía existe. \
+                No se puede trasladar el libro con seguridad.",
+                auxiliar.display()
+            ));
         }
     }
 
