@@ -8,6 +8,7 @@ pub mod crear_cuenta;
 pub mod crear_grupo;
 pub mod crear_moneda;
 pub mod dto;
+pub mod gestionar_categorias;
 pub mod proyeccion_categorias;
 pub mod eliminar_amistad;
 pub mod eliminar_tasa;
