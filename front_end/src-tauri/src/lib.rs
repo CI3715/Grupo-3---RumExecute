@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use tauri::Manager;
 
-use infraestructura::sqlite_repo::RepositorioLibroSqlite;
+use infraestructura::gestor_libros::EstadoLibros;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PingBackendResponse {
@@ -76,10 +76,9 @@ pub fn run() {
         .setup(|app| {
             let directorio_datos = app.path().app_data_dir()?;
             fs::create_dir_all(&directorio_datos)?;
-            let ruta_libro = directorio_datos.join("cuentas_claras_libro.db");
-            let repositorio = RepositorioLibroSqlite::abrir(ruta_libro)
-                .map_err(|error| std::io::Error::other(error.0))?;
-            app.manage(Mutex::new(repositorio));
+            let estado_libros = EstadoLibros::nuevo(directorio_datos)
+                .map_err(std::io::Error::other)?;
+            app.manage(Mutex::new(estado_libros));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

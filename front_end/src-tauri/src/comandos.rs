@@ -55,7 +55,7 @@ use crate::dominio::errores::ErrorDominio;
 use crate::dominio::moneda::Moneda;
 use crate::dominio::movimiento::Movimiento;
 use crate::infraestructura::sistema::{GeneradorIdUuid, RelojSistema};
-use crate::infraestructura::sqlite_repo::RepositorioLibroSqlite;
+use crate::infraestructura::gestor_libros::EstadoLibros;
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
@@ -66,11 +66,12 @@ pub enum ErrorComando {
 
 #[tauri::command]
 pub fn listar_monedas(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Vec<Moneda>, String> {
     let repositorio = repositorio
         .lock()
         .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+    let repositorio = repositorio.repositorio()?;
 
     ejecutar_listar_monedas::listar_monedas_registradas(&*repositorio).map_err(
         |error| match error {
@@ -83,11 +84,12 @@ pub fn listar_monedas(
 #[tauri::command]
 pub fn crear_moneda(
     entrada: CrearMonedaDto,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoMonedaDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     ejecutar_crear_moneda(&mut *repositorio, &RelojSistema, &mut ids, entrada).map_err(|error| {
@@ -101,11 +103,12 @@ pub fn crear_moneda(
 #[tauri::command]
 pub fn cambiar_moneda_base(
     nuevo_codigo: String,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoMonedaBaseDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     let entrada = CambiarMonedaBaseDto { nuevo_codigo };
@@ -120,11 +123,12 @@ pub fn cambiar_moneda_base(
 #[tauri::command]
 pub fn registrar_tasa(
     entrada: RegistrarTasaDto,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoTasaDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     ejecutar_registrar_tasa(&mut *repositorio, &RelojSistema, &mut ids, entrada).map_err(|error| {
@@ -138,11 +142,12 @@ pub fn registrar_tasa(
 #[tauri::command]
 pub fn eliminar_tasa(
     id_tasa: String,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoOperacionDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     let entrada = EliminarTasaDto { id_tasa };
@@ -157,11 +162,12 @@ pub fn eliminar_tasa(
 #[tauri::command]
 pub fn listar_historial_tasas(
     entrada: ListarHistorialTasasEntrada,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Vec<TasaCambioDto>, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     ejecutar_listar_historial_tasas(&*repositorio, entrada).map_err(|error| match error {
         ErrorListarHistorialTasas::Validacion(error) => ErrorComando::Validacion(error),
@@ -172,11 +178,12 @@ pub fn listar_historial_tasas(
 #[tauri::command]
 pub fn consultar_patrimonio(
     fecha_consulta: Option<String>,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<PatrimonioDto, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     let entrada = ConsultarPatrimonioEntrada { fecha_consulta };
     ejecutar_consultar_patrimonio(&*repositorio, &RelojSistema, entrada).map_err(
@@ -189,11 +196,12 @@ pub fn consultar_patrimonio(
 
 #[tauri::command]
 pub fn listar_cuentas(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResumenCuentas, String> {
     let repositorio = repositorio
         .lock()
         .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+    let repositorio = repositorio.repositorio()?;
 
     ejecutar_listar_cuentas(&*repositorio).map_err(|error| match error {
         ErrorListarCuentas::Dominio(error) => error.to_string(),
@@ -204,11 +212,12 @@ pub fn listar_cuentas(
 #[tauri::command]
 pub fn crear_cuenta(
     entrada: EntradaCrearCuenta,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Cuenta, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     ejecutar_crear_cuenta(&mut *repositorio, &RelojSistema, &mut ids, entrada).map_err(|error| {
@@ -222,11 +231,12 @@ pub fn crear_cuenta(
 #[tauri::command]
 pub fn registrar_movimiento(
     entrada: EntradaRegistrarMovimiento,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Movimiento, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     ejecutar_registrar_movimiento(&mut *repositorio, &RelojSistema, &mut ids, entrada).map_err(
@@ -240,11 +250,12 @@ pub fn registrar_movimiento(
 #[tauri::command]
 pub fn corregir_movimiento(
     entrada: EntradaCorregirMovimiento,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Movimiento, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     ejecutar_corregir_movimiento(&mut *repositorio, &RelojSistema, &mut ids, entrada).map_err(
@@ -258,11 +269,12 @@ pub fn corregir_movimiento(
 #[tauri::command]
 pub fn obtener_detalle_cuenta(
     id_cuenta: String,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<DetalleCuenta, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     ejecutar_obtener_detalle_cuenta(&*repositorio, &id_cuenta).map_err(|error| match error {
         ErrorObtenerDetalleCuenta::Dominio(error) => ErrorComando::Validacion(error),
@@ -273,11 +285,12 @@ pub fn obtener_detalle_cuenta(
 #[tauri::command]
 pub fn crear_categoria(
     entrada: EntradaCrearCategoria,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Categoria, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+    let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
     ejecutar_crear_categoria(&mut *repositorio, &RelojSistema, &mut ids, entrada).map_err(|error| {
@@ -290,11 +303,12 @@ pub fn crear_categoria(
 
 #[tauri::command]
 pub fn listar_categorias(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Vec<Categoria>, String> {
     let repositorio = repositorio
         .lock()
         .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+    let repositorio = repositorio.repositorio()?;
 
     ejecutar_listar_categorias(&*repositorio).map_err(|error| match error {
         ErrorListarCategorias::Repositorio(error) => error.0,
@@ -379,12 +393,13 @@ pub fn elegir_cuenta_grupo(
     grupo_id: String,
     cuenta_id: String,
     moneda: String,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoElegirCuentaDto, String> {
     let momento_actual = RelojSistema.ahora();
     let mut repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+    let repo = repo.repositorio_mut()?;
 
     let partes_aplicadas = repo
         .asignar_cuenta_grupo(&grupo_id, &cuenta_id, &moneda, momento_actual, "app-desktop")
@@ -399,7 +414,7 @@ pub fn elegir_cuenta_grupo(
 
 #[tauri::command]
 pub async fn sincronizar_cambios(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoSincronizacionDto, String> {
     // 1. Despachar primero cualquier elemento pendiente en la cola offline (RNF-17 / ESC-09)
     let ops_despachadas = despachar_cola_offline_interno(&repositorio).await.unwrap_or(0);
@@ -409,6 +424,7 @@ pub async fn sincronizar_cambios(
         let repo = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+        let repo = repo.repositorio()?;
         repo.obtener_ultimo_cursor().map_err(|e| e.0)?
     };
 
@@ -422,6 +438,7 @@ pub async fn sincronizar_cambios(
         let mut repo = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+        let repo = repo.repositorio_mut()?;
         repo.aplicar_lote_cambios(
             &cambios_servidor.eventos,
             cambios_servidor.nuevo_cursor,
@@ -442,22 +459,24 @@ pub async fn sincronizar_cambios(
 
 #[tauri::command]
 pub fn reiniciar_cursor(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoOperacionDto, String> {
     let mut repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+    let repo = repo.repositorio_mut()?;
     repo.reiniciar_cursor().map_err(|e| e.0)?;
     Ok(ResultadoOperacionDto { exito: true })
 }
 
 async fn despachar_cola_offline_interno(
-    repositorio: &State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: &State<'_, Mutex<EstadoLibros>>,
 ) -> Result<usize, String> {
     let elementos = {
         let repo = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+        let repo = repo.repositorio()?;
         repo.listar_cola_offline().map_err(|e| e.0)?
     };
 
@@ -472,6 +491,7 @@ async fn despachar_cola_offline_interno(
                 let mut repo = repositorio
                     .lock()
                     .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+                let repo = repo.repositorio_mut()?;
                 let _ = repo.eliminar_cola_offline(&op.id);
                 exitosas += 1;
             }
@@ -479,6 +499,7 @@ async fn despachar_cola_offline_interno(
                 let mut repo = repositorio
                     .lock()
                     .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+                let repo = repo.repositorio_mut()?;
                 let _ = repo.actualizar_estado_cola_offline(&op.id, "ERROR", Some(&e));
             }
         }
@@ -489,12 +510,13 @@ async fn despachar_cola_offline_interno(
 
 #[tauri::command]
 pub async fn despachar_cola_offline(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoDespachoColaDto, String> {
     let elementos = {
         let repo = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+        let repo = repo.repositorio()?;
         repo.listar_cola_offline().map_err(|e| e.0)?
     };
 
@@ -508,6 +530,7 @@ pub async fn despachar_cola_offline(
                 let mut repo = repositorio
                     .lock()
                     .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+                let repo = repo.repositorio_mut()?;
                 let _ = repo.eliminar_cola_offline(&op.id);
                 exitosas += 1;
             }
@@ -515,6 +538,7 @@ pub async fn despachar_cola_offline(
                 let mut repo = repositorio
                     .lock()
                     .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+                let repo = repo.repositorio_mut()?;
                 let _ = repo.actualizar_estado_cola_offline(&op.id, "ERROR", Some(&e));
                 con_error += 1;
             }
@@ -531,7 +555,7 @@ pub async fn despachar_cola_offline(
 #[tauri::command]
 pub fn encolar_gasto_offline(
     entrada: EntradaEncolarGastoDto,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<crate::infraestructura::sqlite_repo::OperacionGastoOffline, String> {
     let momento_actual = RelojSistema.ahora();
     let op = crate::infraestructura::sqlite_repo::OperacionGastoOffline {
@@ -555,37 +579,41 @@ pub fn encolar_gasto_offline(
     let mut repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+    let repo = repo.repositorio_mut()?;
     repo.encolar_gasto_offline(&op).map_err(|e| e.0)?;
     Ok(op)
 }
 
 #[tauri::command]
 pub fn listar_cola_offline(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Vec<crate::infraestructura::sqlite_repo::OperacionGastoOffline>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+    let repo = repo.repositorio()?;
     repo.listar_cola_offline().map_err(|e| e.0)
 }
 
 #[tauri::command]
 pub fn listar_partes_pendientes(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Vec<crate::infraestructura::sqlite_repo::PartePendienteLocal>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+    let repo = repo.repositorio()?;
     repo.listar_partes_pendientes().map_err(|e| e.0)
 }
 
 #[tauri::command]
 pub fn obtener_cuenta_grupo(
     grupo_id: String,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<Option<crate::infraestructura::sqlite_repo::CuentaPorGrupo>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+    let repo = repo.repositorio()?;
     repo.obtener_cuenta_grupo(&grupo_id).map_err(|e| e.0)
 }
