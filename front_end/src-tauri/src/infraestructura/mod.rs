@@ -2,6 +2,7 @@ pub mod almacen_secretos_keyring;
 pub mod cifrador_libro;
 pub mod cliente_auth;
 pub mod cliente_sync;
+pub mod gestor_libros;
 pub mod memoria_repo;
 pub mod serializador_libro;
 pub mod sistema;
