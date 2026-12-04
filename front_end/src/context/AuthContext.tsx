@@ -4,7 +4,6 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import {
   DatosUsuario,
   obtenerPerfil,
-  obtenerUsuarioCacheado,
   cerrarSesion as cerrarSesionService,
   verificarEstadoServidor,
 } from "../services/authService";
@@ -25,6 +24,7 @@ interface AuthContextValue {
   setAvisoSesion: React.Dispatch<React.SetStateAction<string | null>>;
   ultimaExportacion: UltimaExportacionSesion | null;
   registrarUltimaExportacion: (info: UltimaExportacionSesion) => void;
+  restaurandoSesion: boolean;
   cerrarSesion: () => Promise<void>;
 }
 
@@ -37,13 +37,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [servidorOffline, setServidorOffline] = useState(false);
   const [avisoSesion, setAvisoSesion] = useState<string | null>(null);
   const [ultimaExportacion, setUltimaExportacion] = useState<UltimaExportacionSesion | null>(null);
+  const [restaurandoSesion, setRestaurandoSesion] = useState(true);
 
   // Hidratar usuario cacheado y última exportación de la sesión actual
   useEffect(() => {
-    const cacheado = obtenerUsuarioCacheado();
-    if (cacheado) {
-      setUsuario(cacheado);
-    }
+    //const cacheado = obtenerUsuarioCacheado();
+    //if (cacheado) {
+    //  setUsuario(cacheado);
+    //}
     if (typeof window !== "undefined") {
       try {
         const raw = sessionStorage.getItem(SESSION_KEY_ULTIMA_EXPORT);
@@ -55,17 +56,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let cancelado = false;
     async function verificarInicial() {
-      const activo = await verificarEstadoServidor();
-      if (cancelado) return;
-      setServidorOffline(!activo);
       try {
+        const activo = await verificarEstadoServidor();
+
+        if (cancelado) return;
+        setServidorOffline(!activo);
+
         const perfil = await obtenerPerfil();
-        if (!cancelado) {
-          setUsuario(perfil);
+
+        if (cancelado) return;
+        setUsuario(perfil);
+        setAvisoSesion(null);
+      } catch (err: unknown) {
+        if (cancelado) return;
+
+        setUsuario(null);
+
+        if (err instanceof Error && !err.message.includes("venció")) {
+          setAvisoSesion("No se pudo restaurar la sesión. Comprueba la conexión e inténtalo nuevamente.");
         }
-      } catch (err: any) {
-        if (!cancelado && err?.message?.includes("venció")) {
-          setUsuario(null);
+      } finally {
+        if (!cancelado) {
+          setRestaurandoSesion(false);
         }
       }
     }
@@ -95,6 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         usuario,
         setUsuario,
+        restaurandoSesion,
         servidorOffline,
         setServidorOffline,
         avisoSesion,

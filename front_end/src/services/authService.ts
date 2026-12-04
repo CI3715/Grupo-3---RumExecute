@@ -86,7 +86,7 @@ export async function iniciarSesion(entrada: EntradaLogin): Promise<RespuestaSes
   if (enTauri()) {
     try {
       const sesion = await invoke<RespuestaSesion>("iniciar_sesion", { entrada });
-      guardarSesionCacheada(sesion.access_token, sesion.usuario);
+      //guardarSesionCacheada(sesion.access_token, sesion.usuario);
       return sesion;
     } catch (e) {
       throw new Error(String(e));
@@ -115,19 +115,19 @@ export async function obtenerPerfil(): Promise<DatosUsuario> {
   if (enTauri()) {
     try {
       const perfil = await invoke<DatosUsuario>("obtener_perfil_propio");
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY_USUARIO, JSON.stringify(perfil));
-      }
+      //if (typeof window !== "undefined") {
+      //  localStorage.setItem(STORAGE_KEY_USUARIO, JSON.stringify(perfil));
+      //}
       return perfil;
     } catch (e) {
       const msg = String(e);
-      if (msg.includes("venció")) {
-        if (typeof window !== "undefined") {
-          localStorage.removeItem(STORAGE_KEY_TOKEN);
-          localStorage.removeItem(STORAGE_KEY_USUARIO);
-        }
-      }
-      if (cacheado && !msg.includes("venció")) return cacheado;
+      //if (msg.includes("venció")) {
+      //  if (typeof window !== "undefined") {
+      //    localStorage.removeItem(STORAGE_KEY_TOKEN);
+      //    localStorage.removeItem(STORAGE_KEY_USUARIO);
+      //  }
+      //}
+      //if (cacheado && !msg.includes("venció")) return cacheado;
       throw new Error(msg);
     }
   }
@@ -158,7 +158,11 @@ export async function obtenerPerfil(): Promise<DatosUsuario> {
 }
 export async function cerrarSesion(): Promise<void> {
   if (enTauri()) {
-    await invoke("cerrar_sesion").catch(() => {});
+    try {
+      await invoke("cerrar_sesion");
+    } catch (e) {
+      throw new Error(String(e));
+    }
   }
   if (typeof window !== "undefined") {
     localStorage.removeItem(STORAGE_KEY_TOKEN);
