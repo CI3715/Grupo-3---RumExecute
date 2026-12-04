@@ -112,6 +112,8 @@ pub fn run() {
             comandos::listar_cola_offline,
             comandos::listar_partes_pendientes,
             comandos::obtener_cuenta_grupo,
+            comandos::listar_categorias_arbol,
+            comandos::crear_subcategoria,
             comandos_sincronizacion::exportar_copia_seguridad,
             comandos_sincronizacion::importar_copia_seguridad,
             comandos_sincronizacion::obtener_configuracion_sincronizacion,

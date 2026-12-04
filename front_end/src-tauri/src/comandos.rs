@@ -28,6 +28,13 @@ use crate::aplicacion::dto::{
 use crate::aplicacion::eliminar_tasa::{
     eliminar_tasa as ejecutar_eliminar_tasa, ErrorEliminarTasa,
 };
+use crate::aplicacion::gestionar_categorias::{
+    listar_categorias_arbol as ejecutar_listar_categorias_arbol,
+    crear_subcategoria as ejecutar_crear_subcategoria,
+    ArbolCategoriasDto,
+    EntradaCrearSubcategoria,
+    ErrorGestionCategoria,
+};
 use crate::aplicacion::listar_categorias::{
     listar_categorias as ejecutar_listar_categorias, ErrorListarCategorias,
 };
@@ -298,6 +305,45 @@ pub fn listar_categorias(
 
     ejecutar_listar_categorias(&*repositorio).map_err(|error| match error {
         ErrorListarCategorias::Repositorio(error) => error.0,
+    })
+}
+
+#[tauri::command]
+pub fn listar_categorias_arbol(
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<ArbolCategoriasDto, String> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| format!("No se pudo acceder al libro local: {e}"))?;
+
+    ejecutar_listar_categorias_arbol(&*repo)
+        .map_err(|e| format!("{e:?}"))
+}
+
+#[tauri::command]
+pub fn crear_subcategoria(
+    entrada: EntradaCrearSubcategoria,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Categoria, ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_crear_subcategoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        entrada,
+    )
+    .map_err(|error| match error {
+        ErrorGestionCategoria::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorGestionCategoria::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
     })
 }
 
