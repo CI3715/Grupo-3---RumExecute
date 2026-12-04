@@ -490,7 +490,7 @@ mod tests {
             "disp-a",
             DatosPresupuestoDefinido {
                 id_categoria: sub_sin_movs.id.clone(),
-                monto_limite: Decimal::new(100, 0),
+                monto_limite: Monto::new(Decimal::new(100, 0), CodigoMoneda::USD),
                 umbral_porcentaje: 80,
                 mes_inicio: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
             },

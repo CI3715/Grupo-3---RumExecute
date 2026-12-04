@@ -8,12 +8,13 @@ use crate::aplicacion::presupuestos::{
 };
 use crate::aplicacion::proyeccion_categorias::proyectar_categorias;
 use crate::aplicacion::proyeccion_gastos::{
-    construir_contexto_conversion, proyectar_gastos_efectivos, sumar_gastos_en_moneda_base,
-    GastoProyectado, TasaFaltanteDto,
+    construir_contexto_conversion, proyectar_gastos_efectivos, sumar_gastos_en_moneda,
+    sumar_gastos_en_moneda_base, GastoProyectado, TasaFaltanteDto,
 };
 use crate::aplicacion::puertos::{ErrorRepositorio, Reloj, RepositorioLibro};
 use crate::dominio::categoria::{esta_archivada, Categoria};
 use crate::dominio::errores::ErrorDominio;
+use crate::dominio::monto::Monto;
 use crate::dominio::presupuesto::EstadoPresupuesto;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +34,7 @@ pub struct GastoPorSubcategoriaDto {
     pub archivada: bool,
     pub total: Option<Decimal>,
     pub presupuesto_limite: Option<Decimal>,
+    pub presupuesto_moneda: Option<String>,
     pub estado_presupuesto: Option<EstadoPresupuesto>,
     pub porcentaje_consumido: Option<i64>,
     pub tasas_faltantes: Vec<TasaFaltanteDto>,
@@ -45,6 +47,7 @@ pub struct GastoPorCategoriaDto {
     pub archivada: bool,
     pub total: Option<Decimal>,
     pub presupuesto_limite: Option<Decimal>,
+    pub presupuesto_moneda: Option<String>,
     pub umbral_porcentaje: Option<u8>,
     pub estado_presupuesto: Option<EstadoPresupuesto>,
     pub porcentaje_consumido: Option<i64>,
@@ -185,14 +188,22 @@ pub fn consultar_gasto_por_categoria(
                 continue;
             }
             let (total_sub, faltantes_sub) =
-                sumar_gastos_en_moneda_base(gastos_hija.into_iter(), &contexto);
+                sumar_gastos_en_moneda_base(gastos_hija.iter().copied(), &contexto);
             let pres_sub = presupuestos.get(&hija.id);
-            let (estado_sub, pct_sub) = match (total_sub, pres_sub) {
-                (Some(t), Some(p)) => (
-                    Some(p.evaluar_estado(t)),
-                    Some(calcular_porcentaje_redondeado(t, p.monto_limite)),
-                ),
-                _ => (None, None),
+            let (estado_sub, pct_sub) = match pres_sub {
+                Some(p) => {
+                    let moneda_p = p.monto_limite.moneda;
+                    let (gastado_p, _) =
+                        sumar_gastos_en_moneda(gastos_hija.iter().copied(), moneda_p, &contexto);
+                    match gastado_p {
+                        Some(t) => (
+                            p.evaluar_estado(Monto::new(t, moneda_p)).ok(),
+                            Some(calcular_porcentaje_redondeado(t, p.monto_limite.cantidad)),
+                        ),
+                        None => (None, None),
+                    }
+                }
+                None => (None, None),
             };
 
             subcategorias_dto.push(GastoPorSubcategoriaDto {
@@ -200,7 +211,8 @@ pub fn consultar_gasto_por_categoria(
                 nombre: hija.nombre.clone(),
                 archivada: esta_archivada(hija, &categorias),
                 total: total_sub,
-                presupuesto_limite: pres_sub.map(|p| p.monto_limite),
+                presupuesto_limite: pres_sub.map(|p| p.monto_limite.cantidad),
+                presupuesto_moneda: pres_sub.map(|p| p.monto_limite.moneda.to_string()),
                 estado_presupuesto: estado_sub,
                 porcentaje_consumido: pct_sub,
                 tasas_faltantes: faltantes_sub,
@@ -209,14 +221,22 @@ pub fn consultar_gasto_por_categoria(
         subcategorias_dto.sort_by(|a, b| a.nombre.cmp(&b.nombre));
 
         let (total_raiz, faltantes_raiz) =
-            sumar_gastos_en_moneda_base(gastos_rama.into_iter(), &contexto);
+            sumar_gastos_en_moneda_base(gastos_rama.iter().copied(), &contexto);
         let pres_raiz = presupuestos.get(&raiz.id);
-        let (estado_raiz, pct_raiz) = match (total_raiz, pres_raiz) {
-            (Some(t), Some(p)) => (
-                Some(p.evaluar_estado(t)),
-                Some(calcular_porcentaje_redondeado(t, p.monto_limite)),
-            ),
-            _ => (None, None),
+        let (estado_raiz, pct_raiz) = match pres_raiz {
+            Some(p) => {
+                let moneda_p = p.monto_limite.moneda;
+                let (gastado_p, _) =
+                    sumar_gastos_en_moneda(gastos_rama.iter().copied(), moneda_p, &contexto);
+                match gastado_p {
+                    Some(t) => (
+                        p.evaluar_estado(Monto::new(t, moneda_p)).ok(),
+                        Some(calcular_porcentaje_redondeado(t, p.monto_limite.cantidad)),
+                    ),
+                    None => (None, None),
+                }
+            }
+            None => (None, None),
         };
 
         resultados.push(GastoPorCategoriaDto {
@@ -224,7 +244,8 @@ pub fn consultar_gasto_por_categoria(
             nombre: raiz.nombre.clone(),
             archivada: raiz.archivada,
             total: total_raiz,
-            presupuesto_limite: pres_raiz.map(|p| p.monto_limite),
+            presupuesto_limite: pres_raiz.map(|p| p.monto_limite.cantidad),
+            presupuesto_moneda: pres_raiz.map(|p| p.monto_limite.moneda.to_string()),
             umbral_porcentaje: pres_raiz.map(|p| p.umbral_porcentaje),
             estado_presupuesto: estado_raiz,
             porcentaje_consumido: pct_raiz,

@@ -6,13 +6,15 @@ use std::collections::{HashMap, HashSet};
 
 use crate::aplicacion::proyeccion_categorias::proyectar_categorias;
 use crate::aplicacion::proyeccion_gastos::{
-    construir_contexto_conversion, proyectar_gastos_efectivos, sumar_gastos_en_moneda_base,
+    construir_contexto_conversion, proyectar_gastos_efectivos, sumar_gastos_en_moneda,
     TasaFaltanteDto,
 };
+use crate::aplicacion::proyeccion_monedas::moneda_base_desde_eventos;
 use crate::aplicacion::puertos::{ErrorRepositorio, GeneradorId, Reloj, RepositorioLibro};
 use crate::dominio::categoria::{esta_archivada, Categoria};
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::{DatosPresupuestoDefinido, DatosPresupuestoEliminado, EventoLibro};
+use crate::dominio::monto::Monto;
 use crate::dominio::presupuesto::{EstadoPresupuesto, PresupuestoMensual};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,9 +181,10 @@ pub fn definir_presupuesto(
         .into());
     }
 
+    let moneda_base = moneda_base_desde_eventos(&eventos);
     let presupuesto = PresupuestoMensual::nuevo(
         categoria,
-        entrada.monto_limite,
+        Monto::new(entrada.monto_limite, moneda_base),
         entrada.umbral_porcentaje,
         mes_inicio,
     )?;
@@ -293,14 +296,18 @@ pub fn consultar_presupuestos_mes(
             (g.fecha.year(), g.fecha.month()) == clave_mes
                 && ids_cubiertos.contains(&g.id_categoria)
         });
-        let (gastado_opt, tasas_faltantes) = sumar_gastos_en_moneda_base(gastos_mes, &contexto);
+        let moneda_limite = presupuesto.monto_limite.moneda;
+        let (gastado_opt, tasas_faltantes) =
+            sumar_gastos_en_moneda(gastos_mes, moneda_limite, &contexto);
         let (porcentaje_consumido, estado) = match gastado_opt {
             Some(gastado) => (
                 Some(calcular_porcentaje_redondeado(
                     gastado,
-                    presupuesto.monto_limite,
+                    presupuesto.monto_limite.cantidad,
                 )),
-                Some(presupuesto.evaluar_estado(gastado)),
+                presupuesto
+                    .evaluar_estado(Monto::new(gastado, moneda_limite))
+                    .ok(),
             ),
             None => (None, None),
         };
@@ -309,8 +316,8 @@ pub fn consultar_presupuestos_mes(
             id_categoria: cat.id.clone(),
             nombre_categoria: cat.nombre.clone(),
             id_padre: cat.id_padre.clone(),
-            moneda_base: contexto.moneda_base.to_string(),
-            monto_limite: presupuesto.monto_limite,
+            moneda_base: moneda_limite.to_string(),
+            monto_limite: presupuesto.monto_limite.cantidad,
             umbral_porcentaje: presupuesto.umbral_porcentaje,
             mes_inicio: presupuesto.mes_inicio,
             gastado: gastado_opt,
@@ -363,26 +370,30 @@ pub fn evaluar_cruces_presupuesto_tras_gasto(
         };
 
         let ids_cubiertos = ids_cubiertos_por_categoria(&id_cat, &categorias);
-        let (Some(gastado_antes), _) = sumar_gastos_en_moneda_base(
+        let moneda_limite = presupuesto.monto_limite.moneda;
+        let (Some(gastado_antes), _) = sumar_gastos_en_moneda(
             gastos_antes
                 .iter()
                 .filter(|g| (g.fecha.year(), g.fecha.month()) == clave_mes && ids_cubiertos.contains(&g.id_categoria)),
+            moneda_limite,
             &ctx_antes,
         ) else {
             continue;
         };
-        let (Some(gastado_despues), _) = sumar_gastos_en_moneda_base(
+        let (Some(gastado_despues), _) = sumar_gastos_en_moneda(
             gastos_despues
                 .iter()
                 .filter(|g| (g.fecha.year(), g.fecha.month()) == clave_mes && ids_cubiertos.contains(&g.id_categoria)),
+            moneda_limite,
             &ctx_despues,
         ) else {
             continue;
         };
 
-        let estado_antes = presupuesto.evaluar_estado(gastado_antes);
-        let estado_despues = presupuesto.evaluar_estado(gastado_despues);
-        let porcentaje = calcular_porcentaje_redondeado(gastado_despues, presupuesto.monto_limite);
+        let estado_antes = presupuesto.evaluar_estado(Monto::new(gastado_antes, moneda_limite))?;
+        let estado_despues = presupuesto.evaluar_estado(Monto::new(gastado_despues, moneda_limite))?;
+        let porcentaje =
+            calcular_porcentaje_redondeado(gastado_despues, presupuesto.monto_limite.cantidad);
 
         match (estado_antes, estado_despues) {
             (
@@ -393,15 +404,15 @@ pub fn evaluar_cruces_presupuesto_tras_gasto(
                     id_categoria: cat.id.clone(),
                     nombre_categoria: cat.nombre.clone(),
                     tipo_aviso: TipoAvisoPresupuesto::LimiteExcedido,
-                    moneda_base: ctx_despues.moneda_base.to_string(),
-                    monto_limite: presupuesto.monto_limite,
+                    moneda_base: moneda_limite.to_string(),
+                    monto_limite: presupuesto.monto_limite.cantidad,
                     monto_gastado: gastado_despues,
                     umbral_porcentaje: presupuesto.umbral_porcentaje,
                     porcentaje_consumido: porcentaje,
-                    monto_excedido: Some(monto_excedido),
+                    monto_excedido: Some(monto_excedido.cantidad),
                     mensaje: format!(
                         "Excediste el presupuesto de '{}' por {} {}.",
-                        cat.nombre, monto_excedido, ctx_despues.moneda_base
+                        cat.nombre, monto_excedido.cantidad, moneda_limite
                     ),
                 });
             }
@@ -410,8 +421,8 @@ pub fn evaluar_cruces_presupuesto_tras_gasto(
                     id_categoria: cat.id.clone(),
                     nombre_categoria: cat.nombre.clone(),
                     tipo_aviso: TipoAvisoPresupuesto::UmbralAlcanzado,
-                    moneda_base: ctx_despues.moneda_base.to_string(),
-                    monto_limite: presupuesto.monto_limite,
+                    moneda_base: moneda_limite.to_string(),
+                    monto_limite: presupuesto.monto_limite.cantidad,
                     monto_gastado: gastado_despues,
                     umbral_porcentaje: presupuesto.umbral_porcentaje,
                     porcentaje_consumido: porcentaje,
@@ -504,29 +515,34 @@ pub fn evaluar_cruces_presupuesto_entre_estados(
             };
 
             let ids_cubiertos = ids_cubiertos_por_categoria(id_cat, &categorias);
-            let (Some(gastado_antes), _) = sumar_gastos_en_moneda_base(
+            let moneda_limite = presupuesto.monto_limite.moneda;
+            let (Some(gastado_antes), _) = sumar_gastos_en_moneda(
                 gastos_antes.iter().filter(|g| {
                     (g.fecha.year(), g.fecha.month()) == clave_mes
                         && ids_cubiertos.contains(&g.id_categoria)
                 }),
+                moneda_limite,
                 &ctx_antes,
             ) else {
                 continue;
             };
-            let (Some(gastado_despues), _) = sumar_gastos_en_moneda_base(
+            let (Some(gastado_despues), _) = sumar_gastos_en_moneda(
                 gastos_despues.iter().filter(|g| {
                     (g.fecha.year(), g.fecha.month()) == clave_mes
                         && ids_cubiertos.contains(&g.id_categoria)
                 }),
+                moneda_limite,
                 &ctx_despues,
             ) else {
                 continue;
             };
 
-            let estado_antes = presupuesto.evaluar_estado(gastado_antes);
-            let estado_despues = presupuesto.evaluar_estado(gastado_despues);
+            let estado_antes =
+                presupuesto.evaluar_estado(Monto::new(gastado_antes, moneda_limite))?;
+            let estado_despues =
+                presupuesto.evaluar_estado(Monto::new(gastado_despues, moneda_limite))?;
             let porcentaje =
-                calcular_porcentaje_redondeado(gastado_despues, presupuesto.monto_limite);
+                calcular_porcentaje_redondeado(gastado_despues, presupuesto.monto_limite.cantidad);
 
             match (estado_antes, estado_despues) {
                 (
@@ -537,15 +553,15 @@ pub fn evaluar_cruces_presupuesto_entre_estados(
                         id_categoria: cat.id.clone(),
                         nombre_categoria: cat.nombre.clone(),
                         tipo_aviso: TipoAvisoPresupuesto::LimiteExcedido,
-                        moneda_base: ctx_despues.moneda_base.to_string(),
-                        monto_limite: presupuesto.monto_limite,
+                        moneda_base: moneda_limite.to_string(),
+                        monto_limite: presupuesto.monto_limite.cantidad,
                         monto_gastado: gastado_despues,
                         umbral_porcentaje: presupuesto.umbral_porcentaje,
                         porcentaje_consumido: porcentaje,
-                        monto_excedido: Some(monto_excedido),
+                        monto_excedido: Some(monto_excedido.cantidad),
                         mensaje: format!(
                             "Excediste el presupuesto de '{}' por {} {}.",
-                            cat.nombre, monto_excedido, ctx_despues.moneda_base
+                            cat.nombre, monto_excedido.cantidad, moneda_limite
                         ),
                     });
                 }
@@ -554,8 +570,8 @@ pub fn evaluar_cruces_presupuesto_entre_estados(
                         id_categoria: cat.id.clone(),
                         nombre_categoria: cat.nombre.clone(),
                         tipo_aviso: TipoAvisoPresupuesto::UmbralAlcanzado,
-                        moneda_base: ctx_despues.moneda_base.to_string(),
-                        monto_limite: presupuesto.monto_limite,
+                        moneda_base: moneda_limite.to_string(),
+                        monto_limite: presupuesto.monto_limite.cantidad,
                         monto_gastado: gastado_despues,
                         umbral_porcentaje: presupuesto.umbral_porcentaje,
                         porcentaje_consumido: porcentaje,
