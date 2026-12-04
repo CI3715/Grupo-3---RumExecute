@@ -85,10 +85,16 @@ pub fn listar_monedas(
 pub fn crear_moneda(
     entrada: CrearMonedaDto,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64
 ) -> Result<ResultadoMonedaDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
@@ -104,10 +110,16 @@ pub fn crear_moneda(
 pub fn cambiar_moneda_base(
     nuevo_codigo: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<ResultadoMonedaBaseDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
@@ -124,10 +136,16 @@ pub fn cambiar_moneda_base(
 pub fn registrar_tasa(
     entrada: RegistrarTasaDto,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<ResultadoTasaDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
@@ -143,10 +161,16 @@ pub fn registrar_tasa(
 pub fn eliminar_tasa(
     id_tasa: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<ResultadoOperacionDto, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
