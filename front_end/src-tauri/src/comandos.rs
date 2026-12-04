@@ -263,10 +263,16 @@ pub fn registrar_movimiento(
 pub fn corregir_movimiento(
     entrada: EntradaCorregirMovimiento,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Movimiento, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
@@ -298,10 +304,16 @@ pub fn obtener_detalle_cuenta(
 pub fn crear_categoria(
     entrada: EntradaCrearCategoria,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Categoria, ErrorComando> {
     let mut repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio_mut().map_err(ErrorComando::Tecnico)?;
     let mut ids = GeneradorIdUuid;
 
