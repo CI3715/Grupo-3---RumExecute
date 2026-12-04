@@ -20,6 +20,8 @@ import {
   obtenerRangoMesActualISO,
   quitarPresupuestoMensual,
   renombrarCategoria,
+  AvancePresupuestoItem,
+  consultarAvancesPresupuestosTauri,
 } from "../services/presupuestosService";
 
 interface VistaPresupuestosProps {
@@ -72,6 +74,11 @@ export default function VistaPresupuestos({
   const [confirmandoPresupuesto, setConfirmandoPresupuesto] = useState(false);
   const [presupuestoPorQuitar, setPresupuestoPorQuitar] = useState<{ id: string; ruta: string } | null>(null);
   const [versionPresupuestos, setVersionPresupuestos] = useState(0);
+  const [avancesTauri, setAvancesTauri] = useState<AvancePresupuestoItem[]>([]);
+  const [cargandoAvances, setCargandoAvances] = useState(false);
+  const [errorAvances, setErrorAvances] = useState<string | null>(null);
+
+  const esTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
   // Estado Informe de Gasto por Categoría
   const rangoInicial = useMemo(() => obtenerRangoMesActualISO(), []);
@@ -108,8 +115,9 @@ export default function VistaPresupuestos({
     [arbol]
   );
 
-  const avances = useMemo(() => {
+  const avancesLocales = useMemo(() => {
     void versionPresupuestos;
+  
     return calcularAvancesPresupuestosMes({
       mes: mesSeleccionado,
       monedaBase,
@@ -118,7 +126,57 @@ export default function VistaPresupuestos({
       tasas,
       arbol,
     });
-  }, [mesSeleccionado, monedaBase, cuentas, movimientosPorCuenta, tasas, arbol, versionPresupuestos]);
+  }, [
+    mesSeleccionado,
+    monedaBase,
+    cuentas,
+    movimientosPorCuenta,
+    tasas,
+    arbol,
+    versionPresupuestos,
+  ]);
+  
+  useEffect(() => {
+    if (!esTauri) return;
+  
+    let cancelado = false;
+  
+    setCargandoAvances(true);
+    setErrorAvances(null);
+    setAvancesTauri([]);
+  
+    consultarAvancesPresupuestosTauri(mesSeleccionado, arbol)
+      .then((resultado) => {
+        if (!cancelado) {
+          setAvancesTauri(resultado);
+        }
+      })
+      .catch((error) => {
+        if (!cancelado) {
+          setErrorAvances(
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelado) {
+          setCargandoAvances(false);
+        }
+      });
+    
+    return () => {
+      cancelado = true;
+    };
+  }, [
+    esTauri,
+    mesSeleccionado,
+    arbol,
+    versionPresupuestos,
+    movimientosPorCuenta,
+    tasas,
+  ]);
+  
+  const avances = esTauri ? avancesTauri : avancesLocales;
 
   const informeFilas = useMemo(() => {
     void versionPresupuestos;
@@ -448,7 +506,15 @@ export default function VistaPresupuestos({
             </div>
           )}
 
-          {avances.length === 0 ? (
+          {esTauri && cargandoAvances ? (
+            <div style={cardStyle}>
+              Cargando presupuestos...
+            </div>
+          ) : esTauri && errorAvances ? (
+            <div style={{ ...cardStyle, color: "#DC2626" }}>
+              No se pudieron consultar los presupuestos: {errorAvances}
+            </div>
+          ) : avances.length === 0 ? (
             <div style={{ ...cardStyle, textAlign: "center", padding: "36px 20px" }}>
               <p style={{ fontSize: "14px", color: "var(--text-secondary)", marginBottom: "12px" }}>
                 No tienes límites mensuales configurados para {mesSeleccionado}.
