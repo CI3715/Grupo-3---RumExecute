@@ -51,6 +51,16 @@ use crate::aplicacion::obtener_detalle_cuenta::{
     obtener_detalle_cuenta as ejecutar_obtener_detalle_cuenta, DetalleCuenta,
     ErrorObtenerDetalleCuenta,
 };
+use crate::aplicacion::presupuestos::{
+    definir_presupuesto as ejecutar_definir_presupuesto,
+    quitar_presupuesto as ejecutar_quitar_presupuesto,
+    consultar_presupuestos_mes as ejecutar_consultar_presupuestos_mes,
+    EntradaDefinirPresupuesto,
+    EntradaQuitarPresupuesto,
+    EntradaConsultarPresupuestosMes,
+    ResumenPresupuestoDto,
+    ErrorPresupuesto,
+};
 use crate::aplicacion::registrar_movimiento::{
     registrar_movimiento as ejecutar_registrar_movimiento, EntradaRegistrarMovimiento,
     ErrorRegistrarMovimiento,
@@ -63,6 +73,7 @@ use crate::dominio::cuenta::Cuenta;
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::moneda::Moneda;
 use crate::dominio::movimiento::Movimiento;
+use crate::dominio::presupuesto::PresupuestoMensual;
 use crate::infraestructura::sistema::{GeneradorIdUuid, RelojSistema};
 use crate::infraestructura::sqlite_repo::RepositorioLibroSqlite;
 
@@ -381,6 +392,63 @@ pub fn eliminar_categoria(
         .map_err(error_gestion_categoria)
 }
 
+#[tauri::command]
+pub fn definir_presupuesto(
+    entrada: EntradaDefinirPresupuesto,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<PresupuestoMensual, ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_definir_presupuesto(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        entrada,
+    )
+    .map_err(error_presupuesto)
+}
+
+#[tauri::command]
+pub fn quitar_presupuesto(
+    entrada: EntradaQuitarPresupuesto,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<(), ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_quitar_presupuesto(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        entrada,
+    )
+    .map_err(error_presupuesto)
+}
+
+#[tauri::command]
+pub fn consultar_presupuestos_mes(
+    entrada: EntradaConsultarPresupuestosMes,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Vec<ResumenPresupuestoDto>, ErrorComando> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    ejecutar_consultar_presupuestos_mes(
+        &*repo,
+        &RelojSistema,
+        entrada,
+    )
+    .map_err(error_presupuesto)
+}
+
 // --- Comandos de Autenticación y Sesión ---
 
 #[tauri::command]
@@ -680,5 +748,16 @@ fn error_gestion_categoria(error: ErrorGestionCategoria) -> ErrorComando {
     match error {
         ErrorGestionCategoria::Validacion(error) => ErrorComando::Validacion(error),
         ErrorGestionCategoria::Repositorio(error) => ErrorComando::Tecnico(error.0),
+    }
+}
+
+fn error_presupuesto(error: ErrorPresupuesto) -> ErrorComando {
+    match error {
+        ErrorPresupuesto::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorPresupuesto::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
     }
 }
