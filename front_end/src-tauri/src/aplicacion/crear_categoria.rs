@@ -1,6 +1,7 @@
+use crate::aplicacion::proyeccion_categorias::proyectar_categorias;
 use crate::aplicacion::puertos::{ErrorRepositorio, GeneradorId, Reloj, RepositorioLibro};
 use crate::dominio::categoria::{
-    catalogo_categorias, validar_nueva_categoria_no_duplicada, Categoria, TipoCategoria,
+    validar_nueva_categoria_no_duplicada, Categoria, TipoCategoria,
 };
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::{DatosCategoriaCreada, EventoLibro};
@@ -56,22 +57,9 @@ pub fn crear_categoria(
         }
     };
 
-    // Reconstruir todas las categorías existentes (de fábrica + previamente creadas)
-    let mut categorias_existentes = catalogo_categorias();
-
-    let mut eventos = repo.listar_eventos()?;
-    EventoLibro::ordenar_en_sitio(&mut eventos);
-    for evento in eventos {
-        if let EventoLibro::CategoriaCreada { datos, .. } = evento {
-            categorias_existentes.push(Categoria {
-                id: datos.id_categoria,
-                nombre: datos.nombre,
-                tipo: datos.tipo,
-                id_padre: datos.id_padre,
-                archivada: false,
-            });
-        }
-    }
+    // Reconstruir todas las categorías existentes (de fábrica + eventos proyectados)
+    let eventos = repo.listar_eventos()?;
+    let categorias_existentes = proyectar_categorias(&eventos);
 
     // Validar que no exista otra categoría del mismo tipo con el mismo nombre
     validar_nueva_categoria_no_duplicada(&entrada.nombre, tipo, &categorias_existentes)?;

@@ -17,6 +17,12 @@ const ARGON2_M_COST_KIB: u32 = 19 * 1024;
 const ARGON2_T_COST: u32 = 2;
 const ARGON2_P_COST: u32 = 1;
 
+// Límites seguros al leer parámetros desde un archivo externo para evitar OOM o DoS si el encabezado fue alterado.
+const MIN_ARGON2_M_COST_KIB: u32 = 8;
+const MAX_ARGON2_M_COST_KIB: u32 = 256 * 1024;
+const MAX_ARGON2_T_COST: u32 = 32;
+const MAX_ARGON2_P_COST: u32 = 16;
+
 const TAMANO_SAL: usize = 16;
 const TAMANO_NONCE: usize = 24;
 const TAMANO_CLAVE: usize = 32;
@@ -168,6 +174,13 @@ impl CifradorLibro for CifradorArgon2XChaCha20 {
         );
         offset += 4;
 
+        if !(MIN_ARGON2_M_COST_KIB..=MAX_ARGON2_M_COST_KIB).contains(&m_cost)
+            || !(1..=MAX_ARGON2_T_COST).contains(&t_cost)
+            || !(1..=MAX_ARGON2_P_COST).contains(&p_cost)
+        {
+            return Err(ErrorCifradoLibro::FraseIncorrectaODatosDanados);
+        }
+
         let sal: [u8; TAMANO_SAL] = encabezado[offset..offset + TAMANO_SAL]
             .try_into()
             .map_err(|_| ErrorCifradoLibro::FraseIncorrectaODatosDanados)?;
@@ -270,5 +283,17 @@ mod tests {
         let c1 = cifrador.cifrar(CONTENIDO_PRUEBA, FRASE_VALIDA).unwrap();
         let c2 = cifrador.cifrar(CONTENIDO_PRUEBA, FRASE_VALIDA).unwrap();
         assert_ne!(c1, c2);
+    }
+
+    #[test]
+    fn rechaza_encabezado_con_parametros_argon2_alterados_sin_oom() {
+        let cifrador = CifradorArgon2XChaCha20::nuevo();
+        let mut cifrado = cifrador.cifrar(CONTENIDO_PRUEBA, FRASE_VALIDA).unwrap();
+        // Sobrescribir m_cost (offset MAGIC + 2) con un valor gigantesco (~4 TB)
+        let inicio_m = MAGIC_ENCABEZADO.len() + 2;
+        cifrado[inicio_m..inicio_m + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+
+        let err = cifrador.descifrar(&cifrado, FRASE_VALIDA).unwrap_err();
+        assert_eq!(err, ErrorCifradoLibro::FraseIncorrectaODatosDanados);
     }
 }

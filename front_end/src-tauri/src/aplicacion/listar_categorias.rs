@@ -1,6 +1,6 @@
+use crate::aplicacion::proyeccion_categorias::proyectar_categorias;
 use crate::aplicacion::puertos::{ErrorRepositorio, RepositorioLibro};
-use crate::dominio::categoria::{catalogo_categorias, Categoria, TipoCategoria};
-use crate::dominio::evento::EventoLibro;
+use crate::dominio::categoria::{esta_archivada, Categoria, TipoCategoria};
 
 #[derive(Debug)]
 pub enum ErrorListarCategorias {
@@ -13,48 +13,31 @@ impl From<ErrorRepositorio> for ErrorListarCategorias {
     }
 }
 
-/// Lista todas las categorías disponibles (incluyendo las de fábrica y las creadas por el usuario).
+/// Lista todas las categorías disponibles (incluyendo las de fábrica, subcategorías y creadas por el usuario).
 pub fn listar_categorias(
     repo: &dyn RepositorioLibro,
 ) -> Result<Vec<Categoria>, ErrorListarCategorias> {
-    let mut categorias = catalogo_categorias();
-    let mut ids_eventos_vistos = std::collections::HashSet::new();
-
-    let mut eventos = repo.listar_eventos()?;
-    EventoLibro::ordenar_en_sitio(&mut eventos);
-    for evento in eventos {
-        if !ids_eventos_vistos.insert(evento.id().to_string()) {
-            continue;
-        }
-        if let EventoLibro::CategoriaCreada { datos, .. } = evento {
-            if !categorias.iter().any(|c| c.id == datos.id_categoria) {
-                categorias.push(Categoria {
-                    id: datos.id_categoria,
-                    nombre: datos.nombre,
-                    tipo: datos.tipo,
-                    id_padre: datos.id_padre,
-                    archivada: false,
-                });
-            }
-        }
-    }
-
-    Ok(categorias)
+    let eventos = repo.listar_eventos()?;
+    Ok(proyectar_categorias(&eventos))
 }
 
-/// Lista únicamente las categorías del tipo especificado (Gasto o Ingreso).
+/// Lista únicamente las categorías activas del tipo especificado (Gasto o Ingreso).
 pub fn listar_categorias_por_tipo(
     repo: &dyn RepositorioLibro,
     tipo: TipoCategoria,
 ) -> Result<Vec<Categoria>, ErrorListarCategorias> {
     let todas = listar_categorias(repo)?;
-    Ok(todas.into_iter().filter(|c| c.tipo == tipo).collect())
+    Ok(todas
+        .iter()
+        .filter(|c| c.tipo == tipo && !esta_archivada(c, &todas))
+        .cloned()
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dominio::evento::DatosCategoriaCreada;
+    use crate::dominio::evento::{DatosCategoriaCreada, EventoLibro};
     use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use chrono::{TimeZone, Utc};
 
