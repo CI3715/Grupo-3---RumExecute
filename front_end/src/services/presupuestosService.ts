@@ -89,6 +89,35 @@ interface PresupuestoRust {
   mes_inicio: string;
 }
 
+interface ResumenPresupuestoRust {
+  id_categoria: string;
+  nombre_categoria: string;
+  id_padre: string | null;
+  moneda_base: string;
+  monto_limite: string | number;
+  umbral_porcentaje: number;
+  mes_inicio: string;
+  gastado: string | number | null;
+  porcentaje_consumido: number | null;
+  estado:
+    | { estado: "en_orden" }
+    | { estado: "cerca_del_limite" }
+    | {
+        estado: "excedido";
+        monto_excedido: {
+          cantidad: string | number;
+          moneda: string;
+        };
+      }
+    | null;
+  tasas_faltantes: Array<{
+    moneda_origen: string;
+    moneda_destino: string;
+    fecha: string;
+    mensaje: string;
+  }>;
+}
+
 const STORAGE_KEY_CATS_ARBOL = "cuentas_claras_e9_categorias_arbol_v1";
 const STORAGE_KEY_PRESUPUESTOS = "cuentas_claras_e9_presupuestos_v1";
 const STORAGE_KEY_CATEGORIA_GRUPO = "cuentas_claras_e9_categoria_grupo_v1";
@@ -1116,4 +1145,65 @@ export async function elegirCategoriaGrupo(grupoId: string, idCategoria: string)
       localStorage.setItem(STORAGE_KEY_CATEGORIA_GRUPO, JSON.stringify(mapa));
     } catch {}
   }
+}
+
+export async function consultarAvancesPresupuestosTauri(
+  mes: string,
+  arbol: CategoriaNodo[]
+): Promise<AvancePresupuestoItem[]> {
+  const resumenes = await invoke<ResumenPresupuestoRust[]>(
+    "consultar_presupuestos_mes",
+    {
+      entrada: { mes },
+    }
+  );
+
+  return resumenes.map((r) => {
+    const categoria = arbol.find(
+      (c) => c.id === r.id_categoria
+    );
+
+    const tasa = r.tasas_faltantes[0];
+
+    const presupuesto: PresupuestoMensualItem = {
+      id: `${r.id_categoria}:${r.mes_inicio}`,
+      id_categoria: r.id_categoria,
+      monto_limite: Number(r.monto_limite),
+      moneda_base: r.moneda_base,
+      umbral_porcentaje: r.umbral_porcentaje,
+      mes_inicio: r.mes_inicio.slice(0, 7),
+      mes_fin: null,
+    };
+
+    let estado: EstadoPresupuesto;
+
+    if (r.tasas_faltantes.length > 0) {
+      estado = "tasa_faltante";
+    } else {
+      estado = r.estado?.estado ?? "en_orden";
+    }
+
+    return {
+      presupuesto,
+      categoria_nombre: r.nombre_categoria,
+      categoria_ruta: categoria
+        ? formatearRutaCategoria(r.id_categoria, arbol)
+        : r.nombre_categoria,
+      gastado:
+        r.gastado === null ? null : Number(r.gastado),
+      porcentaje_redondeado: r.porcentaje_consumido,
+      estado,
+      monto_excedido:
+        r.estado?.estado === "excedido"
+          ? Number(r.estado.monto_excedido.cantidad)
+          : 0,
+      tasa_faltante: tasa
+        ? {
+            origen: tasa.moneda_origen,
+            destino: tasa.moneda_destino,
+            fecha: tasa.fecha,
+          }
+        : null,
+    };
+  });
 }
