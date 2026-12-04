@@ -461,11 +461,15 @@ pub fn elegir_cuenta_grupo(
     cuenta_id: String,
     moneda: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<ResultadoElegirCuentaDto, String> {
     let momento_actual = RelojSistema.ahora();
     let mut repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+    repo.verificar_generacion(generacion_libro)?;
+
     let repo = repo.repositorio_mut()?;
 
     let partes_aplicadas = repo
@@ -561,12 +565,17 @@ pub async fn sincronizar_cambios(
 #[tauri::command]
 pub fn reiniciar_cursor(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<ResultadoOperacionDto, String> {
     let mut repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+    repo.verificar_generacion(generacion_libro)?;
+
     let repo = repo.repositorio_mut()?;
     repo.reiniciar_cursor().map_err(|e| e.0)?;
+
     Ok(ResultadoOperacionDto { exito: true })
 }
 
@@ -678,6 +687,7 @@ pub async fn despachar_cola_offline(
 pub fn encolar_gasto_offline(
     entrada: EntradaEncolarGastoDto,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<crate::infraestructura::sqlite_repo::OperacionGastoOffline, String> {
     let momento_actual = RelojSistema.ahora();
     let op = crate::infraestructura::sqlite_repo::OperacionGastoOffline {
@@ -701,8 +711,12 @@ pub fn encolar_gasto_offline(
     let mut repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+    repo.verificar_generacion(generacion_libro)?;
+
     let repo = repo.repositorio_mut()?;
     repo.encolar_gasto_offline(&op).map_err(|e| e.0)?;
+    
     Ok(op)
 }
 
