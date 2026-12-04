@@ -7,6 +7,7 @@ import {
   cerrarSesion as cerrarSesionService,
   verificarEstadoServidor,
 } from "../services/authService";
+import { invoke } from "@tauri-apps/api/core";
 
 export interface UltimaExportacionSesion {
   ruta: string;
@@ -14,6 +15,12 @@ export interface UltimaExportacionSesion {
   cifrado: boolean;
   fecha: string;
 }
+export interface ContextoLibro {
+  generacion: number;
+  usuario_id: string | null;
+}
+
+type EstadoLibro = "restaurando" | "listo" | "error";
 
 interface AuthContextValue {
   usuario: DatosUsuario | null;
@@ -24,8 +31,9 @@ interface AuthContextValue {
   setAvisoSesion: React.Dispatch<React.SetStateAction<string | null>>;
   ultimaExportacion: UltimaExportacionSesion | null;
   registrarUltimaExportacion: (info: UltimaExportacionSesion) => void;
-  restaurandoSesion: boolean;
   cerrarSesion: () => Promise<void>;
+  contextoLibro: ContextoLibro | null;
+  estadoLibro: EstadoLibro;
 }
 
 const SESSION_KEY_ULTIMA_EXPORT = "cuentas_claras_ultima_exportacion_sesion";
@@ -37,7 +45,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [servidorOffline, setServidorOffline] = useState(false);
   const [avisoSesion, setAvisoSesion] = useState<string | null>(null);
   const [ultimaExportacion, setUltimaExportacion] = useState<UltimaExportacionSesion | null>(null);
-  const [restaurandoSesion, setRestaurandoSesion] = useState(true);
+  const [contextoLibro, setContextoLibro] = useState<ContextoLibro | null>(null);
+  const [estadoLibro, setEstadoLibro] = useState<EstadoLibro>("restaurando");
 
   // Hidratar usuario cacheado y última exportación de la sesión actual
   useEffect(() => {
@@ -56,29 +65,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let cancelado = false;
     async function verificarInicial() {
+      setEstadoLibro("restaurando");
+
+      const activo = await verificarEstadoServidor();
+      if (cancelado) return;
+      setServidorOffline(!activo);
+
       try {
-        const activo = await verificarEstadoServidor();
-
-        if (cancelado) return;
-        setServidorOffline(!activo);
-
+        // Puede restaurar el libro personal en Rust
         const perfil = await obtenerPerfil();
 
         if (cancelado) return;
         setUsuario(perfil);
-        setAvisoSesion(null);
-      } catch (err: unknown) {
+      } catch (error) {
         if (cancelado) return;
 
         setUsuario(null);
+      }
 
-        if (err instanceof Error && !err.message.includes("venció")) {
-          setAvisoSesion("No se pudo restaurar la sesión. Comprueba la conexión e inténtalo nuevamente.");
-        }
-      } finally {
-        if (!cancelado) {
-          setRestaurandoSesion(false);
-        }
+      try {
+        const contexto = await invoke<ContextoLibro>("obtener_contexto_libro");
+
+        if (cancelado) return;
+
+        setContextoLibro(contexto);
+        setEstadoLibro("listo");
+      } catch (error) {
+        if (cancelado) return;
+
+        setContextoLibro(null);
+        setEstadoLibro("error");
+        setAvisoSesion("No se pudo preparar el libro. Comprueba la conexión e inténtalo nuevamente.");
       }
     }
     verificarInicial();
@@ -107,7 +124,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         usuario,
         setUsuario,
-        restaurandoSesion,
         servidorOffline,
         setServidorOffline,
         avisoSesion,
@@ -115,6 +131,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ultimaExportacion,
         registrarUltimaExportacion,
         cerrarSesion,
+        contextoLibro,
+        estadoLibro,
       }}
     >
       {children}
