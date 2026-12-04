@@ -164,21 +164,47 @@ pub fn configurar_destino_sincronizacion(
 }
 
 #[tauri::command]
-pub fn guardar_frase_paso_sincronizacion(frase_paso: String) -> Result<(), String> {
+pub fn guardar_frase_paso_sincronizacion(
+    frase_paso: String,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+) -> Result<(), String> {
     validar_frase_paso(&frase_paso)
         .map_err(|_| "La frase de paso debe tener al menos 12 caracteres.".to_string())?;
-    let mut secretos = AlmacenSecretosKeyring::nuevo();
+
+    let estado = repositorio
+        .lock()
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+    estado.repositorio()?;
+
+    let perfil = estado.perfil_activo().unwrap_or("local");
+
+    let mut secretos = AlmacenSecretosKeyring::para_perfil(perfil)?;
+
     secretos
         .guardar_frase_paso(&frase_paso)
         .map_err(error_almacen_secretos)
 }
 
 #[tauri::command]
-pub fn actualizar_credenciales_git(usuario: String, token: String) -> Result<(), String> {
+pub fn actualizar_credenciales_git(
+    usuario: String,
+    token: String,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+) -> Result<(), String> {
     if usuario.trim().is_empty() || token.trim().is_empty() {
         return Err("El usuario y el token de Git son obligatorios.".to_string());
     }
-    let mut secretos = AlmacenSecretosKeyring::nuevo();
+
+    let estado = repositorio
+        .lock()
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+    estado.repositorio()?;
+
+    let perfil = estado.perfil_activo().unwrap_or("local");
+
+    let mut secretos = AlmacenSecretosKeyring::para_perfil(perfil)?;
     secretos
         .guardar_credenciales_git(&CredencialesGit { usuario, token })
         .map_err(error_almacen_secretos)
@@ -203,7 +229,7 @@ pub fn sincronizar_libro_personal(
     let destino = estado
         .destino
         .ok_or_else(|| "Configura primero un destino de sincronización.".to_string())?;
-    let secretos = AlmacenSecretosKeyring::nuevo();
+    let secretos = AlmacenSecretosKeyring::para_perfil(&perfil)?;
 
     let resultado = match destino.tipo {
         TipoDestinoSincronizacion::Carpeta => {
