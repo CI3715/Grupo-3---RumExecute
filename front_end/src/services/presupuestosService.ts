@@ -79,6 +79,45 @@ export interface SugerenciaCategoriaResultado {
   motivo: string;
 }
 
+interface PresupuestoRust {
+  id_categoria: string;
+  monto_limite: {
+    cantidad: string | number;
+    moneda: string;
+  };
+  umbral_porcentaje: number;
+  mes_inicio: string;
+}
+
+interface ResumenPresupuestoRust {
+  id_categoria: string;
+  nombre_categoria: string;
+  id_padre: string | null;
+  moneda_base: string;
+  monto_limite: string | number;
+  umbral_porcentaje: number;
+  mes_inicio: string;
+  gastado: string | number | null;
+  porcentaje_consumido: number | null;
+  estado:
+    | { estado: "en_orden" }
+    | { estado: "cerca_del_limite" }
+    | {
+        estado: "excedido";
+        monto_excedido: {
+          cantidad: string | number;
+          moneda: string;
+        };
+      }
+    | null;
+  tasas_faltantes: Array<{
+    moneda_origen: string;
+    moneda_destino: string;
+    fecha: string;
+    mensaje: string;
+  }>;
+}
+
 const STORAGE_KEY_CATS_ARBOL = "cuentas_claras_e9_categorias_arbol_v1";
 const STORAGE_KEY_PRESUPUESTOS = "cuentas_claras_e9_presupuestos_v1";
 const STORAGE_KEY_CATEGORIA_GRUPO = "cuentas_claras_e9_categoria_grupo_v1";
@@ -294,13 +333,17 @@ export async function listarCategoriasArbol(
   categoriasIngresoPlanas: string[] = []
 ): Promise<CategoriaNodo[]> {
   if (enTauri()) {
-    try {
-      const res = await invoke<any>("listar_categorias_arbol");
-      const plano = aplanarArbolCategoriasTauri(res);
-      if (plano.length > 0) return plano;
-    } catch {}
+    const respuesta = await invoke<any>(
+      "listar_categorias_arbol"
+    );
+
+    return aplanarArbolCategoriasTauri(respuesta);
   }
-  return leerCategoriasLocales(categoriasGastoPlanas, categoriasIngresoPlanas);
+
+  return leerCategoriasLocales(
+    categoriasGastoPlanas,
+    categoriasIngresoPlanas
+  );
 }
 
 export function formatearRutaCategoria(idCategoria: string, arbol: CategoriaNodo[]): string {
@@ -323,20 +366,30 @@ export async function crearCategoriaOSubcategoria(entrada: {
 
   if (enTauri()) {
     try {
-      return await invoke<CategoriaNodo>("crear_subcategoria", {
+      if (entrada.id_padre) {
+        // Subcategoría: hereda el tipo de la categoría padre.
+        return await invoke<CategoriaNodo>("crear_subcategoria", {
+          entrada: {
+            nombre: nombreLimpio,
+            id_padre: entrada.id_padre,
+          },
+        });
+      }
+
+      // Categoría principal.
+      return await invoke<CategoriaNodo>("crear_categoria", {
         entrada: {
           nombre: nombreLimpio,
           tipo: entrada.tipo,
-          id_padre: entrada.id_padre || null,
         },
       });
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+    } catch (e) {
+      throw new Error(
+        typeof e === "string" ? e : JSON.stringify(e)
+      );
     }
   }
+
 
   const lista = leerCategoriasLocales();
   let tipoFinal = entrada.tipo;
@@ -544,6 +597,36 @@ export async function definirPresupuestoMensual(entrada: {
     throw new Error("El umbral de aviso debe estar entre 1% y 99%.");
   }
 
+  const mesInicio = entrada.mes_inicio || obtenerMesActualISO();
+
+  if (enTauri()) {
+    try {
+      const presupuesto = await invoke<PresupuestoRust>("definir_presupuesto", {
+        entrada: {
+          id_categoria: entrada.id_categoria,
+          monto_limite: entrada.monto_limite.toFixed(2),
+          umbral_porcentaje: entrada.umbral_porcentaje,
+          mes_inicio: mesInicio,
+        },
+      });
+
+      return {
+        id: `${presupuesto.id_categoria}:${presupuesto.mes_inicio}`,
+        id_categoria: presupuesto.id_categoria,
+        monto_limite: Number(presupuesto.monto_limite.cantidad),
+        moneda_base: presupuesto.monto_limite.moneda,
+        umbral_porcentaje: presupuesto.umbral_porcentaje,
+        mes_inicio: presupuesto.mes_inicio.slice(0, 7),
+        mes_fin: null,
+      };
+    } catch (e: any) {
+      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
+      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
+        throw new Error(msg);
+      }
+    }
+  }
+
   const arbol = leerCategoriasLocales();
   const cat = arbol.find((c) => c.id === entrada.id_categoria);
   if (!cat) {
@@ -554,26 +637,6 @@ export async function definirPresupuestoMensual(entrada: {
   }
   if (cat.archivada) {
     throw new Error("No se puede definir un presupuesto sobre una categoría archivada.");
-  }
-
-  const mesInicio = entrada.mes_inicio || obtenerMesActualISO();
-
-  if (enTauri()) {
-    try {
-      return await invoke<PresupuestoMensualItem>("definir_presupuesto", {
-        entrada: {
-          id_categoria: entrada.id_categoria,
-          monto_limite: entrada.monto_limite.toFixed(2),
-          umbral_porcentaje: entrada.umbral_porcentaje,
-          mes_inicio: mesInicio,
-        },
-      });
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
-    }
   }
 
   const lista = leerPresupuestosLocales().map((p) => {
@@ -604,13 +667,15 @@ export async function quitarPresupuestoMensual(idCategoria: string, mesDesde?: s
   const mes = mesDesde || obtenerMesActualISO();
   if (enTauri()) {
     try {
-      await invoke("quitar_presupuesto", { idCategoria, mesDesde: mes });
+      await invoke("quitar_presupuesto", {
+        idCategoria,
+        mesDesde: mes,
+      });
       return;
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+    } catch (e) {
+      throw new Error(
+        typeof e === "string" ? e : JSON.stringify(e)
+      );
     }
   }
 
@@ -1080,4 +1145,159 @@ export async function elegirCategoriaGrupo(grupoId: string, idCategoria: string)
       localStorage.setItem(STORAGE_KEY_CATEGORIA_GRUPO, JSON.stringify(mapa));
     } catch {}
   }
+}
+
+export async function consultarAvancesPresupuestosTauri(
+  mes: string,
+  arbol: CategoriaNodo[]
+): Promise<AvancePresupuestoItem[]> {
+  const resumenes = await invoke<ResumenPresupuestoRust[]>(
+    "consultar_presupuestos_mes",
+    {
+      entrada: { mes },
+    }
+  );
+
+  return resumenes.map((r) => {
+    const categoria = arbol.find(
+      (c) => c.id === r.id_categoria
+    );
+
+    const tasa = r.tasas_faltantes[0];
+
+    const presupuesto: PresupuestoMensualItem = {
+      id: `${r.id_categoria}:${r.mes_inicio}`,
+      id_categoria: r.id_categoria,
+      monto_limite: Number(r.monto_limite),
+      moneda_base: r.moneda_base,
+      umbral_porcentaje: r.umbral_porcentaje,
+      mes_inicio: r.mes_inicio.slice(0, 7),
+      mes_fin: null,
+    };
+
+    let estado: EstadoPresupuesto;
+
+    if (r.tasas_faltantes.length > 0) {
+      estado = "tasa_faltante";
+    } else {
+      estado = r.estado?.estado ?? "en_orden";
+    }
+
+    return {
+      presupuesto,
+      categoria_nombre: r.nombre_categoria,
+      categoria_ruta: categoria
+        ? formatearRutaCategoria(r.id_categoria, arbol)
+        : r.nombre_categoria,
+      gastado:
+        r.gastado === null ? null : Number(r.gastado),
+      porcentaje_redondeado: r.porcentaje_consumido,
+      estado,
+      monto_excedido:
+        r.estado?.estado === "excedido"
+          ? Number(r.estado.monto_excedido.cantidad)
+          : 0,
+      tasa_faltante: tasa
+        ? {
+            origen: tasa.moneda_origen,
+            destino: tasa.moneda_destino,
+            fecha: tasa.fecha,
+          }
+        : null,
+    };
+  });
+}
+
+interface InformeGastoRust {
+  fecha_inicio: string;
+  fecha_fin: string;
+  moneda_base: string;
+  total_general: string | number | null;
+  tasas_faltantes: Array<{
+    moneda_origen: string;
+    moneda_destino: string;
+    fecha: string;
+    mensaje: string;
+  }>;
+  categorias: Array<{
+    id_categoria: string;
+    nombre: string;
+    archivada: boolean;
+    total: string | number | null;
+    presupuesto_limite: string | number | null;
+    presupuesto_moneda: string | null;
+    estado_presupuesto: {
+      estado: EstadoPresupuesto;
+    } | null;
+    porcentaje_consumido: number | null;
+    tasas_faltantes: InformeGastoRust["tasas_faltantes"];
+    subcategorias: Array<{
+      id_categoria: string;
+      nombre: string;
+      archivada: boolean;
+      total: string | number | null;
+      tasas_faltantes: InformeGastoRust["tasas_faltantes"];
+    }>;
+  }>;
+}
+
+export async function consultarInformeGastoTauri(params: {
+  fechaDesde: string;
+  fechaHasta: string;
+  idCuentaFiltro?: string;
+}): Promise<{
+  filas: FilaInformeCategoria[];
+  total: number | null;
+}> {
+  const informe = await invoke<InformeGastoRust>(
+    "consultar_gasto_por_categoria",
+    {
+      entrada: {
+        fecha_inicio: params.fechaDesde,
+        fecha_fin: params.fechaHasta,
+        id_cuenta: params.idCuentaFiltro || null,
+      },
+    }
+  );
+
+  const filas: FilaInformeCategoria[] = informe.categorias.map((cat) => {
+    const tasa = cat.tasas_faltantes[0];
+
+    return {
+      id_categoria: cat.id_categoria,
+      nombre: cat.nombre,
+      archivada: cat.archivada,
+      total: cat.total === null ? null : Number(cat.total),
+      subcategorias: cat.subcategorias.map((sub) => ({
+        id_categoria: sub.id_categoria,
+        nombre: sub.nombre,
+        archivada: sub.archivada,
+        total: sub.total === null ? 0 : Number(sub.total),
+      })),
+      limite:
+        cat.presupuesto_limite === null
+          ? null
+          : Number(cat.presupuesto_limite),
+      moneda_limite: cat.presupuesto_moneda,
+      estado_presupuesto: tasa
+        ? "tasa_faltante"
+        : cat.estado_presupuesto?.estado ?? null,
+      porcentaje_presupuesto: cat.porcentaje_consumido,
+      tasa_faltante: tasa
+        ? {
+            origen: tasa.moneda_origen,
+            destino: tasa.moneda_destino,
+            fecha: tasa.fecha,
+          }
+        : null,
+    };
+  });
+
+  return {
+    filas,
+    total:
+      informe.total_general === null
+        ? null
+        : Number(informe.total_general),
+  };
 }

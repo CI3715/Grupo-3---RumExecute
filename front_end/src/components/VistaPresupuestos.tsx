@@ -20,6 +20,10 @@ import {
   obtenerRangoMesActualISO,
   quitarPresupuestoMensual,
   renombrarCategoria,
+  AvancePresupuestoItem,
+  consultarAvancesPresupuestosTauri,
+  FilaInformeCategoria,
+  consultarInformeGastoTauri,
 } from "../services/presupuestosService";
 
 interface VistaPresupuestosProps {
@@ -72,12 +76,24 @@ export default function VistaPresupuestos({
   const [confirmandoPresupuesto, setConfirmandoPresupuesto] = useState(false);
   const [presupuestoPorQuitar, setPresupuestoPorQuitar] = useState<{ id: string; ruta: string } | null>(null);
   const [versionPresupuestos, setVersionPresupuestos] = useState(0);
+  const [avancesTauri, setAvancesTauri] = useState<AvancePresupuestoItem[]>([]);
+  const [cargandoAvances, setCargandoAvances] = useState(false);
+  const [errorAvances, setErrorAvances] = useState<string | null>(null);
+
+  const esTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
   // Estado Informe de Gasto por Categoría
   const rangoInicial = useMemo(() => obtenerRangoMesActualISO(), []);
   const [fechaDesde, setFechaDesde] = useState(rangoInicial.desde);
   const [fechaHasta, setFechaHasta] = useState(rangoInicial.hasta);
   const [cuentaFiltroId, setCuentaFiltroId] = useState("");
+  const [informeTauri, setInformeTauri] = useState<{
+    filas: FilaInformeCategoria[];
+    total: number | null;
+  }>({ filas: [], total: 0 });
+
+  const [cargandoInforme, setCargandoInforme] = useState(false);
+  const [errorInforme, setErrorInforme] = useState<string | null>(null);
 
   // Estado Gestión de Categorías
   const [tipoGestion, setTipoGestion] = useState<TipoCategoriaArbol>("gasto");
@@ -108,8 +124,9 @@ export default function VistaPresupuestos({
     [arbol]
   );
 
-  const avances = useMemo(() => {
+  const avancesLocales = useMemo(() => {
     void versionPresupuestos;
+  
     return calcularAvancesPresupuestosMes({
       mes: mesSeleccionado,
       monedaBase,
@@ -118,10 +135,61 @@ export default function VistaPresupuestos({
       tasas,
       arbol,
     });
-  }, [mesSeleccionado, monedaBase, cuentas, movimientosPorCuenta, tasas, arbol, versionPresupuestos]);
+  }, [
+    mesSeleccionado,
+    monedaBase,
+    cuentas,
+    movimientosPorCuenta,
+    tasas,
+    arbol,
+    versionPresupuestos,
+  ]);
+  
+  useEffect(() => {
+    if (!esTauri) return;
+  
+    let cancelado = false;
+  
+    setCargandoAvances(true);
+    setErrorAvances(null);
+    setAvancesTauri([]);
+  
+    consultarAvancesPresupuestosTauri(mesSeleccionado, arbol)
+      .then((resultado) => {
+        if (!cancelado) {
+          setAvancesTauri(resultado);
+        }
+      })
+      .catch((error) => {
+        if (!cancelado) {
+          setErrorAvances(
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelado) {
+          setCargandoAvances(false);
+        }
+      });
+    
+    return () => {
+      cancelado = true;
+    };
+  }, [
+    esTauri,
+    mesSeleccionado,
+    arbol,
+    versionPresupuestos,
+    movimientosPorCuenta,
+    tasas,
+  ]);
+  
+  const avances = esTauri ? avancesTauri : avancesLocales;
 
-  const informeFilas = useMemo(() => {
+  const informeLocalFilas = useMemo(() => {
     void versionPresupuestos;
+
     return consultarInformeGastoPorCategoria({
       fechaDesde,
       fechaHasta,
@@ -132,12 +200,75 @@ export default function VistaPresupuestos({
       tasas,
       arbol,
     });
-  }, [fechaDesde, fechaHasta, cuentaFiltroId, monedaBase, cuentas, movimientosPorCuenta, tasas, arbol, versionPresupuestos]);
+  }, [
+    fechaDesde,
+    fechaHasta,
+    cuentaFiltroId,
+    monedaBase,
+    cuentas,
+    movimientosPorCuenta,
+    tasas,
+    arbol,
+    versionPresupuestos,
+  ]);
 
-  const totalInforme = useMemo(() => {
-    if (informeFilas.some((f) => f.total === null)) return null;
-    return informeFilas.reduce((acc, f) => acc + (f.total || 0), 0);
-  }, [informeFilas]);
+  const totalInformeLocal = useMemo(() => {
+    if (informeLocalFilas.some((f) => f.total === null)) {
+      return null;
+    }
+
+    return informeLocalFilas.reduce(
+      (acc, f) => acc + (f.total || 0),
+      0
+    );
+  }, [informeLocalFilas]);
+
+  useEffect(() => {
+    if (!esTauri || subTab !== "informe") return;
+
+    let cancelado = false;
+
+    setCargandoInforme(true);
+    setErrorInforme(null);
+
+    consultarInformeGastoTauri({
+      fechaDesde,
+      fechaHasta,
+      idCuentaFiltro: cuentaFiltroId || undefined,
+    })
+      .then((resultado) => {
+        if (!cancelado) setInformeTauri(resultado);
+      })
+      .catch((error) => {
+        if (!cancelado) {
+          setErrorInforme(String(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoInforme(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [
+    esTauri,
+    subTab,
+    fechaDesde,
+    fechaHasta,
+    cuentaFiltroId,
+    versionPresupuestos,
+    movimientosPorCuenta,
+    tasas,
+  ]);
+
+  const informeFilas = esTauri
+    ? informeTauri.filas
+    : informeLocalFilas;
+
+  const totalInforme = esTauri
+    ? informeTauri.total
+    : totalInformeLocal;
 
   const handleGuardarPresupuesto = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -328,13 +459,46 @@ export default function VistaPresupuestos({
           <div style={{ ...cardStyle, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <label style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-secondary)" }}>Mes:</label>
-              <input
-                type="month"
-                value={mesSeleccionado}
-                onChange={(e) => setMesSeleccionado(e.target.value)}
-                className="form-input"
-                style={{ width: "170px", padding: "6px 10px" }}
-              />
+              <div style={{ display: "flex", gap: "6px" }}>
+                <select
+                  className="form-select"
+                  style={{ width: "145px", minWidth: "145px" }}
+                  value={mesSeleccionado.slice(5, 7)}
+                  onChange={(e) =>
+                    setMesSeleccionado(
+                      `${mesSeleccionado.slice(0, 4)}-${e.target.value}`
+                    )
+                  }
+                >
+                  {[
+                    "Enero", "Febrero", "Marzo", "Abril",
+                    "Mayo", "Junio", "Julio", "Agosto",
+                    "Septiembre", "Octubre", "Noviembre", "Diciembre",
+                  ].map((nombre, i) => (
+                    <option key={i} value={String(i + 1).padStart(2, "0")}>
+                      {nombre}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="form-select"
+                  value={mesSeleccionado.slice(0, 4)}
+                  onChange={(e) =>
+                    setMesSeleccionado(
+                      `${e.target.value}-${mesSeleccionado.slice(5, 7)}`
+                    )
+                  }
+                >
+                  {Array.from(
+                    { length: 11 },
+                    (_, i) => new Date().getFullYear() - 5 + i
+                  ).map((anio) => (
+                    <option key={anio} value={anio}>
+                      {anio}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <span style={{ fontSize: "12.5px", color: "var(--text-muted)" }}>
                 Moneda base: <strong>{monedaBase}</strong>
               </span>
@@ -448,7 +612,15 @@ export default function VistaPresupuestos({
             </div>
           )}
 
-          {avances.length === 0 ? (
+          {esTauri && cargandoAvances ? (
+            <div style={cardStyle}>
+              Cargando presupuestos...
+            </div>
+          ) : esTauri && errorAvances ? (
+            <div style={{ ...cardStyle, color: "#DC2626" }}>
+              No se pudieron consultar los presupuestos: {errorAvances}
+            </div>
+          ) : avances.length === 0 ? (
             <div style={{ ...cardStyle, textAlign: "center", padding: "36px 20px" }}>
               <p style={{ fontSize: "14px", color: "var(--text-secondary)", marginBottom: "12px" }}>
                 No tienes límites mensuales configurados para {mesSeleccionado}.
@@ -597,7 +769,15 @@ export default function VistaPresupuestos({
             </div>
           </div>
 
-          {informeFilas.length === 0 ? (
+          {esTauri && cargandoInforme ? (
+            <div style={cardStyle}>
+              Cargando informe...
+            </div>
+          ) : esTauri && errorInforme ? (
+            <div style={{ ...cardStyle, color: "#DC2626" }}>
+              No se pudo consultar el informe: {errorInforme}
+            </div>
+          ) : informeFilas.length === 0 ? (
             <div style={{ ...cardStyle, textAlign: "center", padding: "36px 20px", color: "var(--text-secondary)" }}>
               No hay gastos registrados en el rango seleccionado.
             </div>

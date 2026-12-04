@@ -28,6 +28,15 @@ use crate::aplicacion::dto::{
 use crate::aplicacion::eliminar_tasa::{
     eliminar_tasa as ejecutar_eliminar_tasa, ErrorEliminarTasa,
 };
+use crate::aplicacion::gestionar_categorias::{
+    archivar_categoria as ejecutar_archivar_categoria,
+    crear_subcategoria as ejecutar_crear_subcategoria,
+    eliminar_categoria as ejecutar_eliminar_categoria,
+    listar_categorias_arbol as ejecutar_listar_categorias_arbol,
+    renombrar_categoria as ejecutar_renombrar_categoria, ArbolCategoriasDto,
+    EntradaArchivarCategoria, EntradaCrearSubcategoria, EntradaEliminarCategoria,
+    EntradaRenombrarCategoria, ErrorGestionCategoria,
+};
 use crate::aplicacion::listar_categorias::{
     listar_categorias as ejecutar_listar_categorias, ErrorListarCategorias,
 };
@@ -42,18 +51,45 @@ use crate::aplicacion::obtener_detalle_cuenta::{
     obtener_detalle_cuenta as ejecutar_obtener_detalle_cuenta, DetalleCuenta,
     ErrorObtenerDetalleCuenta,
 };
+use crate::aplicacion::presupuestos::{
+    definir_presupuesto as ejecutar_definir_presupuesto,
+    quitar_presupuesto as ejecutar_quitar_presupuesto,
+    consultar_presupuestos_mes as ejecutar_consultar_presupuestos_mes,
+    EntradaDefinirPresupuesto,
+    EntradaQuitarPresupuesto,
+    EntradaConsultarPresupuestosMes,
+    ResumenPresupuestoDto,
+    ErrorPresupuesto,
+};
 use crate::aplicacion::registrar_movimiento::{
-    registrar_movimiento as ejecutar_registrar_movimiento, EntradaRegistrarMovimiento,
+    registrar_movimiento as ejecutar_registrar_movimiento,
+    registrar_movimiento_con_avisos as ejecutar_registrar_movimiento_con_avisos,
+    EntradaRegistrarMovimiento,
     ErrorRegistrarMovimiento,
+    ResultadoRegistrarMovimiento,
 };
 use crate::aplicacion::registrar_tasa::{
     registrar_tasa as ejecutar_registrar_tasa, ErrorRegistrarTasa,
 };
+use crate::aplicacion::consultar_gasto_por_categoria::{
+    consultar_gasto_por_categoria as ejecutar_consultar_gasto_por_categoria,
+    EntradaInformeGastoCategoria,
+    InformeGastoCategoriaDto,
+    ErrorInformeGastoCategoria,
+};
+use crate::aplicacion::sugerir_categoria::{
+    sugerir_categoria as ejecutar_sugerir_categoria,
+    EntradaSugerirCategoria,
+    ErrorSugerirCategoria,
+};
+
+use crate::dominio::sugerencia::SugerenciaCategoria;
 use crate::dominio::categoria::Categoria;
 use crate::dominio::cuenta::Cuenta;
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::moneda::Moneda;
 use crate::dominio::movimiento::Movimiento;
+use crate::dominio::presupuesto::PresupuestoMensual;
 use crate::infraestructura::sistema::{GeneradorIdUuid, RelojSistema};
 use crate::infraestructura::sqlite_repo::RepositorioLibroSqlite;
 
@@ -238,6 +274,35 @@ pub fn registrar_movimiento(
 }
 
 #[tauri::command]
+pub fn registrar_movimiento_con_avisos(
+    entrada: EntradaRegistrarMovimiento,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<ResultadoRegistrarMovimiento, ErrorComando> {
+    let mut repositorio = repositorio.lock().map_err(|error| {
+        ErrorComando::Tecnico(format!(
+            "No se pudo acceder al libro local: {error}"
+        ))
+    })?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_registrar_movimiento_con_avisos(
+        &mut *repositorio,
+        &RelojSistema,
+        &mut ids,
+        entrada,
+    )
+    .map_err(|error| match error {
+        ErrorRegistrarMovimiento::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorRegistrarMovimiento::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
+    })
+}
+
+#[tauri::command]
 pub fn corregir_movimiento(
     entrada: EntradaCorregirMovimiento,
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
@@ -301,6 +366,199 @@ pub fn listar_categorias(
     })
 }
 
+#[tauri::command]
+pub fn listar_categorias_arbol(
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<ArbolCategoriasDto, String> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| format!("No se pudo acceder al libro local: {e}"))?;
+
+    ejecutar_listar_categorias_arbol(&*repo).map_err(|e| format!("{e:?}"))
+}
+
+#[tauri::command]
+pub fn crear_subcategoria(
+    entrada: EntradaCrearSubcategoria,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Categoria, ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_crear_subcategoria(&mut *repo, &RelojSistema, &mut ids, entrada)
+        .map_err(error_gestion_categoria)
+}
+
+#[tauri::command]
+pub fn renombrar_categoria(
+    id_categoria: String,
+    nuevo_nombre: String,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Categoria, ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_renombrar_categoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaRenombrarCategoria { 
+            id_categoria,
+            nuevo_nombre
+        },
+    )
+    .map_err(error_gestion_categoria)
+}
+
+#[tauri::command]
+pub fn archivar_categoria(
+    id_categoria: String,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<(), ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_archivar_categoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaArchivarCategoria { id_categoria },
+    )
+    .map_err(error_gestion_categoria)
+}
+
+#[tauri::command]
+pub fn eliminar_categoria(
+    id_categoria: String,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<(), ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_eliminar_categoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaEliminarCategoria { id_categoria },
+    )
+    .map_err(error_gestion_categoria)
+}
+
+#[tauri::command]
+pub fn definir_presupuesto(
+    entrada: EntradaDefinirPresupuesto,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<PresupuestoMensual, ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_definir_presupuesto(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        entrada,
+    )
+    .map_err(error_presupuesto)
+}
+
+#[tauri::command]
+pub fn quitar_presupuesto(
+    id_categoria: String,
+    mes_desde: String,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<(), ErrorComando> {
+    let mut repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_quitar_presupuesto(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaQuitarPresupuesto {
+            id_categoria,
+            mes_inicio: Some(mes_desde),
+        },
+    )
+    .map_err(error_presupuesto)
+}
+
+#[tauri::command]
+pub fn consultar_presupuestos_mes(
+    entrada: EntradaConsultarPresupuestosMes,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Vec<ResumenPresupuestoDto>, ErrorComando> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    ejecutar_consultar_presupuestos_mes(
+        &*repo,
+        &RelojSistema,
+        entrada,
+    )
+    .map_err(error_presupuesto)
+}
+
+#[tauri::command]
+pub fn consultar_gasto_por_categoria(
+    entrada: EntradaInformeGastoCategoria,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<InformeGastoCategoriaDto, ErrorComando> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    ejecutar_consultar_gasto_por_categoria(
+        &*repo,
+        &RelojSistema,
+        entrada,
+    )
+    .map_err(|error| match error {
+        ErrorInformeGastoCategoria::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorInformeGastoCategoria::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
+    })
+}
+
+#[tauri::command]
+pub fn sugerir_categoria(
+    texto: String,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Option<SugerenciaCategoria>, String> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| format!("No se pudo acceder al libro local: {e}"))?;
+
+    ejecutar_sugerir_categoria(
+        &*repo,
+        EntradaSugerirCategoria { texto },
+    )
+    .map_err(|error| match error {
+        ErrorSugerirCategoria::Repositorio(error) => error.0,
+    })
+}
+
 // --- Comandos de Autenticación y Sesión ---
 
 #[tauri::command]
@@ -318,7 +576,8 @@ pub async fn iniciar_sesion(
 }
 
 #[tauri::command]
-pub async fn obtener_perfil_propio() -> Result<crate::infraestructura::cliente_auth::DatosUsuario, String> {
+pub async fn obtener_perfil_propio(
+) -> Result<crate::infraestructura::cliente_auth::DatosUsuario, String> {
     let token = crate::infraestructura::cliente_auth::obtener_token_keyring()?
         .ok_or_else(|| "No hay una sesión activa guardada.".to_string())?;
     crate::infraestructura::cliente_auth::peticion_perfil_propio(&token).await
@@ -387,7 +646,13 @@ pub fn elegir_cuenta_grupo(
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
 
     let partes_aplicadas = repo
-        .asignar_cuenta_grupo(&grupo_id, &cuenta_id, &moneda, momento_actual, "app-desktop")
+        .asignar_cuenta_grupo(
+            &grupo_id,
+            &cuenta_id,
+            &moneda,
+            momento_actual,
+            "app-desktop",
+        )
         .map_err(|e| e.0)?;
 
     Ok(ResultadoElegirCuentaDto {
@@ -402,7 +667,9 @@ pub async fn sincronizar_cambios(
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
 ) -> Result<ResultadoSincronizacionDto, String> {
     // 1. Despachar primero cualquier elemento pendiente en la cola offline (RNF-17 / ESC-09)
-    let ops_despachadas = despachar_cola_offline_interno(&repositorio).await.unwrap_or(0);
+    let ops_despachadas = despachar_cola_offline_interno(&repositorio)
+        .await
+        .unwrap_or(0);
 
     // 2. Obtener el cursor local actual
     let cursor_local = {
@@ -544,10 +811,7 @@ pub fn encolar_gasto_offline(
         regla_division: entrada.regla_division,
         participantes: entrada.participantes,
         valores: entrada.valores,
-        creado_en: momento_actual.to_rfc3339_opts(
-            chrono::SecondsFormat::AutoSi,
-            true,
-        ),
+        creado_en: momento_actual.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
         estado: "PENDIENTE".to_string(),
         error_mensaje: None,
     };
@@ -588,4 +852,22 @@ pub fn obtener_cuenta_grupo(
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
     repo.obtener_cuenta_grupo(&grupo_id).map_err(|e| e.0)
+}
+
+fn error_gestion_categoria(error: ErrorGestionCategoria) -> ErrorComando {
+    match error {
+        ErrorGestionCategoria::Validacion(error) => ErrorComando::Validacion(error),
+        ErrorGestionCategoria::Repositorio(error) => ErrorComando::Tecnico(error.0),
+    }
+}
+
+fn error_presupuesto(error: ErrorPresupuesto) -> ErrorComando {
+    match error {
+        ErrorPresupuesto::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorPresupuesto::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
+    }
 }

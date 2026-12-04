@@ -439,3 +439,109 @@ fn sincronizacion_falla_con_mensaje_claro_si_falta_la_frase_de_paso() {
         ErrorSincronizarLibro::FrasePasoNoConfigurada
     ));
 }
+
+#[test]
+fn sincroniza_categoria_y_presupuesto_entrega9() {
+    use crate::dominio::categoria::TipoCategoria;
+    use crate::dominio::evento::{
+        DatosCategoriaCreada,
+        DatosPresupuestoDefinido,
+    };
+    use chrono::NaiveDate;
+    use rust_decimal::Decimal;
+
+    let categoria = EventoLibro::nuevo_categoria_creada(
+        "evento-categoria-e9",
+        instante(),
+        "dispositivo-a",
+        DatosCategoriaCreada {
+            id_categoria: "categoria-e9".to_string(),
+            nombre: "Alimentación E9".to_string(),
+            tipo: TipoCategoria::Gasto,
+            id_padre: None,
+        },
+    );
+
+    let presupuesto = EventoLibro::nuevo_presupuesto_definido(
+        "evento-presupuesto-e9",
+        instante(),
+        "dispositivo-a",
+        DatosPresupuestoDefinido {
+            id_categoria: "categoria-e9".to_string(),
+            monto_limite: Monto::new(
+                Decimal::new(6000000, 2),
+                CodigoMoneda::VES,
+            ),
+            umbral_porcentaje: 80,
+            mes_inicio: NaiveDate::from_ymd_opt(2026, 11, 1)
+                .unwrap(),
+        },
+    );
+
+    let mut repo_a = RepositorioLibroEnMemoria::nuevo();
+    let mut repo_b = RepositorioLibroEnMemoria::nuevo();
+
+    repo_a.guardar(categoria.clone()).unwrap();
+    repo_a.guardar(presupuesto.clone()).unwrap();
+
+    let mut transporte = TransporteMemoria::nuevo();
+
+    let secretos = SecretosPrueba {
+        frase: Some(FRASE.to_string()),
+    };
+
+    let serializador = FormatoJson;
+    let cifrador = CifradorPrueba;
+
+    // Dispositivo A publica sus eventos.
+    let informe_a = sincronizar_libro(
+        &mut repo_a,
+        &mut transporte,
+        &serializador,
+        &cifrador,
+        &secretos,
+        &RelojFijo,
+        &mut IdsSecuenciales::default(),
+        "dispositivo-a",
+    )
+    .unwrap();
+
+    assert_eq!(informe_a.enviados, 2);
+
+    // Dispositivo B descarga los eventos.
+    let informe_b = sincronizar_libro(
+        &mut repo_b,
+        &mut transporte,
+        &serializador,
+        &cifrador,
+        &secretos,
+        &RelojFijo,
+        &mut IdsSecuenciales::default(),
+        "dispositivo-b",
+    )
+    .unwrap();
+
+    assert_eq!(informe_b.recibidos, 2);
+
+    let eventos_b = repo_b.listar_eventos().unwrap();
+
+    assert_eq!(eventos_b.len(), 2);
+    assert!(eventos_b.contains(&categoria));
+    assert!(eventos_b.contains(&presupuesto));
+
+    // Una segunda sincronización no debe duplicar eventos.
+    let segundo_informe = sincronizar_libro(
+        &mut repo_b,
+        &mut transporte,
+        &serializador,
+        &cifrador,
+        &secretos,
+        &RelojFijo,
+        &mut IdsSecuenciales::default(),
+        "dispositivo-b",
+    )
+    .unwrap();
+
+    assert_eq!(segundo_informe.recibidos, 0);
+    assert_eq!(repo_b.listar_eventos().unwrap().len(), 2);
+}
