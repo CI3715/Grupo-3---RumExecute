@@ -7,6 +7,47 @@ import { TasaCambioItem } from "../types/tasas";
 
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+export function extraerMensajeErrorTauri(e: any): string {
+  if (typeof e === "string") return e;
+  if (e?.Validacion?.mensaje) return String(e.Validacion.mensaje);
+  if (typeof e?.Tecnico === "string") return e.Tecnico;
+  if (e?.mensaje) return String(e.mensaje);
+  if (e?.message) return String(e.message);
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return "Ocurrió un error inesperado.";
+  }
+}
+
+export interface AvisoPresupuestoRust {
+  id_categoria: string;
+  nombre_categoria: string;
+  tipo_aviso: "umbral_alcanzado" | "limite_excedido";
+  moneda_base: string;
+  monto_limite: string | number;
+  monto_gastado: string | number;
+  umbral_porcentaje: number;
+  porcentaje_consumido: number;
+  monto_excedido: string | number | null;
+  mensaje: string;
+}
+
+export function mapearAvisosPresupuestoTauri(
+  avisos: AvisoPresupuestoRust[] | undefined | null
+): AvisoCrucePresupuesto[] {
+  if (!Array.isArray(avisos)) return [];
+  return avisos.map((av) => ({
+    categoria_ruta: av.nombre_categoria,
+    estado: av.tipo_aviso === "limite_excedido" ? "excedido" : "cerca_del_limite",
+    porcentaje: Number(av.porcentaje_consumido) || 0,
+    gastado: Number(av.monto_gastado) || 0,
+    limite: Number(av.monto_limite) || 0,
+    monto_excedido: av.monto_excedido !== null ? Number(av.monto_excedido) || 0 : 0,
+    moneda: av.moneda_base || "USD",
+  }));
+}
+
 export type TipoCategoriaArbol = "gasto" | "ingreso";
 
 export interface CategoriaNodo {
@@ -384,9 +425,7 @@ export async function crearCategoriaOSubcategoria(entrada: {
         },
       });
     } catch (e) {
-      throw new Error(
-        typeof e === "string" ? e : JSON.stringify(e)
-      );
+      throw new Error(extraerMensajeErrorTauri(e));
     }
   }
 
@@ -445,10 +484,7 @@ export async function renombrarCategoria(idCategoria: string, nuevoNombre: strin
         nuevoNombre: limpio,
       });
     } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+      throw new Error(extraerMensajeErrorTauri(e));
     }
   }
 
@@ -480,10 +516,7 @@ export async function archivarCategoria(idCategoria: string): Promise<void> {
       await invoke("archivar_categoria", { idCategoria });
       return;
     } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+      throw new Error(extraerMensajeErrorTauri(e));
     }
   }
 
@@ -503,10 +536,7 @@ export async function eliminarCategoria(
       await invoke("eliminar_categoria", { idCategoria });
       return;
     } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+      throw new Error(extraerMensajeErrorTauri(e));
     }
   }
 
@@ -620,10 +650,7 @@ export async function definirPresupuestoMensual(entrada: {
         mes_fin: null,
       };
     } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+      throw new Error(extraerMensajeErrorTauri(e));
     }
   }
 
@@ -673,9 +700,7 @@ export async function quitarPresupuestoMensual(idCategoria: string, mesDesde?: s
       });
       return;
     } catch (e) {
-      throw new Error(
-        typeof e === "string" ? e : JSON.stringify(e)
-      );
+      throw new Error(extraerMensajeErrorTauri(e));
     }
   }
 

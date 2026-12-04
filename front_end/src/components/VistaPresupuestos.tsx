@@ -24,6 +24,7 @@ import {
   consultarAvancesPresupuestosTauri,
   FilaInformeCategoria,
   consultarInformeGastoTauri,
+  extraerMensajeErrorTauri,
 } from "../services/presupuestosService";
 
 interface VistaPresupuestosProps {
@@ -162,9 +163,7 @@ export default function VistaPresupuestos({
       })
       .catch((error) => {
         if (!cancelado) {
-          setErrorAvances(
-            error instanceof Error ? error.message : String(error)
-          );
+          setErrorAvances(extraerMensajeErrorTauri(error));
         }
       })
       .finally(() => {
@@ -179,6 +178,7 @@ export default function VistaPresupuestos({
   }, [
     esTauri,
     mesSeleccionado,
+    monedaBase,
     arbol,
     versionPresupuestos,
     movimientosPorCuenta,
@@ -241,7 +241,7 @@ export default function VistaPresupuestos({
       })
       .catch((error) => {
         if (!cancelado) {
-          setErrorInforme(String(error));
+          setErrorInforme(extraerMensajeErrorTauri(error));
         }
       })
       .finally(() => {
@@ -257,6 +257,7 @@ export default function VistaPresupuestos({
     fechaDesde,
     fechaHasta,
     cuentaFiltroId,
+    monedaBase,
     versionPresupuestos,
     movimientosPorCuenta,
     tasas,
