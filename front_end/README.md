@@ -45,6 +45,15 @@ El núcleo Tauri expone los comandos `listar_monedas`, `crear_moneda`, `obtener_
 * Decisiones de diseño: `docs/adr/ADR-009-sincronizacion-cursor-e-idempotencia.md`.
 * Detalle técnico: `docs/Documento_Tecnico_Explicativo_Entrega_7.md`.
 
+### Presupuestos, categorías e informes (Entrega 9)
+
+* **Presupuestos y categorías locales:** La interfaz de **Presupuestos y Categorías** permite administrar categorías y subcategorías de dos niveles, renombrar, archivar y eliminar solo cuando no tienen uso histórico. Los presupuestos mensuales se definen por categoría o subcategoría con límite, umbral y mes de inicio.
+* **Avance e informes:** El cliente calcula el gasto efectivo de ajustes y subcategorías, lo convierte con la tasa histórica de la fecha y muestra estado `En orden`, `Cerca del límite` o `Excedido`. El informe permite rango de fechas y filtro por cuenta, incluyendo categorías archivadas con gastos históricos.
+* **Sugerencias y privacidad:** Al registrar un gasto se sugiere una categoría mediante historial, palabras significativas y diccionario local. Las categorías, presupuestos y textos de compras permanecen en SQLite y no generan peticiones al servidor.
+* **Pruebas Entrega 9:** `front_end/tests/entrega9_presupuestos.test.ts` cubre normalización, avance de subcategorías, cruces únicos, tasas faltantes, informes, sugerencias y ausencia de llamadas de red en el servicio local.
+
+* Detalle técnico: `docs/Documento_Tecnico_Explicativo_Entrega_9.md`.
+
 ---
 
 ## Requisitos Previos
