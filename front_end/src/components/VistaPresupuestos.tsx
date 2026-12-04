@@ -386,13 +386,46 @@ export default function VistaPresupuestos({
           <div style={{ ...cardStyle, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <label style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-secondary)" }}>Mes:</label>
-              <input
-                type="month"
-                value={mesSeleccionado}
-                onChange={(e) => setMesSeleccionado(e.target.value)}
-                className="form-input"
-                style={{ width: "170px", padding: "6px 10px" }}
-              />
+              <div style={{ display: "flex", gap: "6px" }}>
+                <select
+                  className="form-select"
+                  style={{ width: "145px", minWidth: "145px" }}
+                  value={mesSeleccionado.slice(5, 7)}
+                  onChange={(e) =>
+                    setMesSeleccionado(
+                      `${mesSeleccionado.slice(0, 4)}-${e.target.value}`
+                    )
+                  }
+                >
+                  {[
+                    "Enero", "Febrero", "Marzo", "Abril",
+                    "Mayo", "Junio", "Julio", "Agosto",
+                    "Septiembre", "Octubre", "Noviembre", "Diciembre",
+                  ].map((nombre, i) => (
+                    <option key={i} value={String(i + 1).padStart(2, "0")}>
+                      {nombre}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="form-select"
+                  value={mesSeleccionado.slice(0, 4)}
+                  onChange={(e) =>
+                    setMesSeleccionado(
+                      `${e.target.value}-${mesSeleccionado.slice(5, 7)}`
+                    )
+                  }
+                >
+                  {Array.from(
+                    { length: 11 },
+                    (_, i) => new Date().getFullYear() - 5 + i
+                  ).map((anio) => (
+                    <option key={anio} value={anio}>
+                      {anio}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <span style={{ fontSize: "12.5px", color: "var(--text-muted)" }}>
                 Moneda base: <strong>{monedaBase}</strong>
               </span>
