@@ -22,6 +22,8 @@ import {
   renombrarCategoria,
   AvancePresupuestoItem,
   consultarAvancesPresupuestosTauri,
+  FilaInformeCategoria,
+  consultarInformeGastoTauri,
 } from "../services/presupuestosService";
 
 interface VistaPresupuestosProps {
@@ -85,6 +87,13 @@ export default function VistaPresupuestos({
   const [fechaDesde, setFechaDesde] = useState(rangoInicial.desde);
   const [fechaHasta, setFechaHasta] = useState(rangoInicial.hasta);
   const [cuentaFiltroId, setCuentaFiltroId] = useState("");
+  const [informeTauri, setInformeTauri] = useState<{
+    filas: FilaInformeCategoria[];
+    total: number | null;
+  }>({ filas: [], total: 0 });
+
+  const [cargandoInforme, setCargandoInforme] = useState(false);
+  const [errorInforme, setErrorInforme] = useState<string | null>(null);
 
   // Estado Gestión de Categorías
   const [tipoGestion, setTipoGestion] = useState<TipoCategoriaArbol>("gasto");
@@ -178,8 +187,9 @@ export default function VistaPresupuestos({
   
   const avances = esTauri ? avancesTauri : avancesLocales;
 
-  const informeFilas = useMemo(() => {
+  const informeLocalFilas = useMemo(() => {
     void versionPresupuestos;
+
     return consultarInformeGastoPorCategoria({
       fechaDesde,
       fechaHasta,
@@ -190,12 +200,75 @@ export default function VistaPresupuestos({
       tasas,
       arbol,
     });
-  }, [fechaDesde, fechaHasta, cuentaFiltroId, monedaBase, cuentas, movimientosPorCuenta, tasas, arbol, versionPresupuestos]);
+  }, [
+    fechaDesde,
+    fechaHasta,
+    cuentaFiltroId,
+    monedaBase,
+    cuentas,
+    movimientosPorCuenta,
+    tasas,
+    arbol,
+    versionPresupuestos,
+  ]);
 
-  const totalInforme = useMemo(() => {
-    if (informeFilas.some((f) => f.total === null)) return null;
-    return informeFilas.reduce((acc, f) => acc + (f.total || 0), 0);
-  }, [informeFilas]);
+  const totalInformeLocal = useMemo(() => {
+    if (informeLocalFilas.some((f) => f.total === null)) {
+      return null;
+    }
+
+    return informeLocalFilas.reduce(
+      (acc, f) => acc + (f.total || 0),
+      0
+    );
+  }, [informeLocalFilas]);
+
+  useEffect(() => {
+    if (!esTauri || subTab !== "informe") return;
+
+    let cancelado = false;
+
+    setCargandoInforme(true);
+    setErrorInforme(null);
+
+    consultarInformeGastoTauri({
+      fechaDesde,
+      fechaHasta,
+      idCuentaFiltro: cuentaFiltroId || undefined,
+    })
+      .then((resultado) => {
+        if (!cancelado) setInformeTauri(resultado);
+      })
+      .catch((error) => {
+        if (!cancelado) {
+          setErrorInforme(String(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoInforme(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [
+    esTauri,
+    subTab,
+    fechaDesde,
+    fechaHasta,
+    cuentaFiltroId,
+    versionPresupuestos,
+    movimientosPorCuenta,
+    tasas,
+  ]);
+
+  const informeFilas = esTauri
+    ? informeTauri.filas
+    : informeLocalFilas;
+
+  const totalInforme = esTauri
+    ? informeTauri.total
+    : totalInformeLocal;
 
   const handleGuardarPresupuesto = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -696,7 +769,15 @@ export default function VistaPresupuestos({
             </div>
           </div>
 
-          {informeFilas.length === 0 ? (
+          {esTauri && cargandoInforme ? (
+            <div style={cardStyle}>
+              Cargando informe...
+            </div>
+          ) : esTauri && errorInforme ? (
+            <div style={{ ...cardStyle, color: "#DC2626" }}>
+              No se pudo consultar el informe: {errorInforme}
+            </div>
+          ) : informeFilas.length === 0 ? (
             <div style={{ ...cardStyle, textAlign: "center", padding: "36px 20px", color: "var(--text-secondary)" }}>
               No hay gastos registrados en el rango seleccionado.
             </div>

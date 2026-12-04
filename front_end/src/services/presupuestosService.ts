@@ -1207,3 +1207,97 @@ export async function consultarAvancesPresupuestosTauri(
     };
   });
 }
+
+interface InformeGastoRust {
+  fecha_inicio: string;
+  fecha_fin: string;
+  moneda_base: string;
+  total_general: string | number | null;
+  tasas_faltantes: Array<{
+    moneda_origen: string;
+    moneda_destino: string;
+    fecha: string;
+    mensaje: string;
+  }>;
+  categorias: Array<{
+    id_categoria: string;
+    nombre: string;
+    archivada: boolean;
+    total: string | number | null;
+    presupuesto_limite: string | number | null;
+    presupuesto_moneda: string | null;
+    estado_presupuesto: {
+      estado: EstadoPresupuesto;
+    } | null;
+    porcentaje_consumido: number | null;
+    tasas_faltantes: InformeGastoRust["tasas_faltantes"];
+    subcategorias: Array<{
+      id_categoria: string;
+      nombre: string;
+      archivada: boolean;
+      total: string | number | null;
+      tasas_faltantes: InformeGastoRust["tasas_faltantes"];
+    }>;
+  }>;
+}
+
+export async function consultarInformeGastoTauri(params: {
+  fechaDesde: string;
+  fechaHasta: string;
+  idCuentaFiltro?: string;
+}): Promise<{
+  filas: FilaInformeCategoria[];
+  total: number | null;
+}> {
+  const informe = await invoke<InformeGastoRust>(
+    "consultar_gasto_por_categoria",
+    {
+      entrada: {
+        fecha_inicio: params.fechaDesde,
+        fecha_fin: params.fechaHasta,
+        id_cuenta: params.idCuentaFiltro || null,
+      },
+    }
+  );
+
+  const filas: FilaInformeCategoria[] = informe.categorias.map((cat) => {
+    const tasa = cat.tasas_faltantes[0];
+
+    return {
+      id_categoria: cat.id_categoria,
+      nombre: cat.nombre,
+      archivada: cat.archivada,
+      total: cat.total === null ? null : Number(cat.total),
+      subcategorias: cat.subcategorias.map((sub) => ({
+        id_categoria: sub.id_categoria,
+        nombre: sub.nombre,
+        archivada: sub.archivada,
+        total: sub.total === null ? 0 : Number(sub.total),
+      })),
+      limite:
+        cat.presupuesto_limite === null
+          ? null
+          : Number(cat.presupuesto_limite),
+      moneda_limite: cat.presupuesto_moneda,
+      estado_presupuesto: tasa
+        ? "tasa_faltante"
+        : cat.estado_presupuesto?.estado ?? null,
+      porcentaje_presupuesto: cat.porcentaje_consumido,
+      tasa_faltante: tasa
+        ? {
+            origen: tasa.moneda_origen,
+            destino: tasa.moneda_destino,
+            fecha: tasa.fecha,
+          }
+        : null,
+    };
+  });
+
+  return {
+    filas,
+    total:
+      informe.total_general === null
+        ? null
+        : Number(informe.total_general),
+  };
+}
