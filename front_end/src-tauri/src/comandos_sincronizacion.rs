@@ -55,12 +55,16 @@ pub async fn exportar_copia_seguridad(
     ruta: String,
     frase_paso: Option<String>,
     confirmacion_frase_paso: Option<String>,
+    generacion_libro: u64,
 ) -> Result<ResultadoExportacionDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<EstadoLibros>>();
         let estado = state
             .lock()
             .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+        estado.verificar_generacion(generacion_libro)?;
+
         let repositorio = estado.repositorio()?;
 
         let salida = exportar_libro(
@@ -90,6 +94,7 @@ pub async fn importar_copia_seguridad(
     app: AppHandle,
     ruta: String,
     frase_paso: Option<String>,
+    generacion_libro: u64,
 ) -> Result<ResultadoImportacionDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let contenido = fs::read(&ruta)
@@ -98,6 +103,9 @@ pub async fn importar_copia_seguridad(
         let mut estado = state
             .lock()
             .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+        estado.verificar_generacion(generacion_libro)?;
+
         let repositorio = estado.repositorio_mut()?;
 
         let resultado = importar_copia(
@@ -117,10 +125,14 @@ pub async fn importar_copia_seguridad(
 #[tauri::command]
 pub fn obtener_configuracion_sincronizacion(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<crate::infraestructura::sqlite_repo::EstadoSincronizacionPersonal, String> {
     let estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
     let repositorio = estado.repositorio()?;
 
     repositorio
@@ -133,6 +145,7 @@ pub fn configurar_destino_sincronizacion(
     tipo: Option<String>,
     ubicacion: Option<String>,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<(), String> {
     let destino = match (tipo, ubicacion) {
         (None, None) => None,
@@ -168,6 +181,9 @@ pub fn configurar_destino_sincronizacion(
     let mut estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
     let repositorio = estado.repositorio_mut()?;
 
     repositorio
@@ -179,6 +195,7 @@ pub fn configurar_destino_sincronizacion(
 pub fn guardar_frase_paso_sincronizacion(
     frase_paso: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<(), String> {
     validar_frase_paso(&frase_paso)
         .map_err(|_| "La frase de paso debe tener al menos 12 caracteres.".to_string())?;
@@ -186,6 +203,8 @@ pub fn guardar_frase_paso_sincronizacion(
     let estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
 
     estado.repositorio()?;
 
@@ -203,6 +222,7 @@ pub fn actualizar_credenciales_git(
     usuario: String,
     token: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<(), String> {
     if usuario.trim().is_empty() || token.trim().is_empty() {
         return Err("El usuario y el token de Git son obligatorios.".to_string());
@@ -211,6 +231,8 @@ pub fn actualizar_credenciales_git(
     let estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
 
     estado.repositorio()?;
 
@@ -225,12 +247,15 @@ pub fn actualizar_credenciales_git(
 #[tauri::command]
 pub async fn sincronizar_libro_personal(
     app: AppHandle,
+    generacion_libro: u64,
 ) -> Result<InformeSincronizacion, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<EstadoLibros>>();
         let mut gestor = state
             .lock()
             .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+        gestor.verificar_generacion(generacion_libro)?;
 
         let perfil = gestor.perfil_activo().unwrap_or("local").to_string();
         let repositorio = gestor.repositorio_mut()?;
