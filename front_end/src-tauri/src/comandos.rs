@@ -68,6 +68,19 @@ use crate::aplicacion::registrar_movimiento::{
 use crate::aplicacion::registrar_tasa::{
     registrar_tasa as ejecutar_registrar_tasa, ErrorRegistrarTasa,
 };
+use crate::aplicacion::consultar_gasto_por_categoria::{
+    consultar_gasto_por_categoria as ejecutar_consultar_gasto_por_categoria,
+    EntradaInformeGastoCategoria,
+    InformeGastoCategoriaDto,
+    ErrorInformeGastoCategoria,
+};
+use crate::aplicacion::sugerir_categoria::{
+    sugerir_categoria as ejecutar_sugerir_categoria,
+    EntradaSugerirCategoria,
+    ErrorSugerirCategoria,
+};
+
+use crate::dominio::sugerencia::SugerenciaCategoria;
 use crate::dominio::categoria::Categoria;
 use crate::dominio::cuenta::Cuenta;
 use crate::dominio::errores::ErrorDominio;
@@ -447,6 +460,45 @@ pub fn consultar_presupuestos_mes(
         entrada,
     )
     .map_err(error_presupuesto)
+}
+
+#[tauri::command]
+pub fn consultar_gasto_por_categoria(
+    entrada: EntradaInformeGastoCategoria,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<InformeGastoCategoriaDto, ErrorComando> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| ErrorComando::Tecnico(e.to_string()))?;
+
+    ejecutar_consultar_gasto_por_categoria(
+        &*repo,
+        &RelojSistema,
+        entrada,
+    )
+    .map_err(|error| match error {
+        ErrorInformeGastoCategoria::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorInformeGastoCategoria::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
+    })
+}
+
+#[tauri::command]
+pub fn sugerir_categoria(
+    entrada: EntradaSugerirCategoria,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<Option<SugerenciaCategoria>, String> {
+    let repo = repositorio
+        .lock()
+        .map_err(|e| format!("No se pudo acceder al libro local: {e}"))?;
+
+    ejecutar_sugerir_categoria(&*repo, entrada)
+        .map_err(|error| match error {
+            ErrorSugerirCategoria::Repositorio(error) => error.0,
+        })
 }
 
 // --- Comandos de Autenticación y Sesión ---
