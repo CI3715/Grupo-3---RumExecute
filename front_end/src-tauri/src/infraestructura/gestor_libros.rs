@@ -371,20 +371,28 @@ pub fn resolver_ruta_para_usuario(
         return Ok(ruta_usuario);
     }
 
-    // Primer usuario: registrar la intención ANTES de mover.
+    // Si no existe libro local, no hay archivo que trasladar
+    if !ruta_local.exists() {
+        metadatos.libro_local_reclamado_por = Some(id);
+        guardar_metadatos_perfil(dir_datos, &metadatos)?;
+
+        //RepositorioLibroSqlite::abrir() creará el libro
+        return Ok(ruta_usuario);
+    }
+
+    // Existe un libro local: registrar el reclamo pendiente
     metadatos.reclamo_en_curso = Some(id.clone());
     guardar_metadatos_perfil(dir_datos, &metadatos)?;
 
-    if ruta_local.exists() {
-        preparar_libro_para_traslado(&ruta_local)?;
+    preparar_libro_para_traslado(&ruta_local)?;
 
-        fs::rename(&ruta_local, &ruta_usuario)
-            .map_err(|e| format!("Error reclamando libro local: {e}"))?;
-    }
+    fs::rename(&ruta_local, &ruta_usuario)
+        .map_err(|e| format!("Error reclamando libro local: {e}"))?;
 
-    // Marcar reclamo terminado.
+    // Registrar que el reclamo finalizó
     metadatos.libro_local_reclamado_por = Some(id);
     metadatos.reclamo_en_curso = None;
+
     guardar_metadatos_perfil(dir_datos, &metadatos)?;
 
     Ok(ruta_usuario)
@@ -590,24 +598,69 @@ mod tests {
             "cuentas_claras_contexto_{}",
             uuid::Uuid::new_v4()
         ));
-    
+
         let mut estado = EstadoLibros::nuevo(dir.clone()).unwrap();
-    
+
         let inicial = estado.contexto_libro().unwrap();
         assert_eq!(inicial.usuario_id, None);
-    
+
         estado.cambiar_perfil(Some("ana")).unwrap();
-    
+
         let actual = estado.contexto_libro().unwrap();
-    
+
         assert_eq!(actual.usuario_id.as_deref(), Some("ana"));
         assert_ne!(inicial.generacion, actual.generacion);
-    
+
         assert!(
             estado.verificar_generacion(inicial.generacion).is_err()
         );
-    
+
         drop(estado);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn primer_login_sin_libro_local_no_deja_reclamo_pendiente() {
+        let dir = std::env::temp_dir().join(format!(
+            "cuentas_claras_sin_libro_{}",
+            uuid::Uuid::new_v4()
+        ));
+
+        fs::create_dir_all(&dir).unwrap();
+
+        // No existe todavía ninguna base de datos.
+        assert!(!ruta_libro_local(&dir).exists());
+
+        // Ana inicia sesión por primera vez.
+        let ruta_ana =
+            resolver_ruta_para_usuario(&dir, Some("ana")).unwrap();
+
+        assert_eq!(
+            ruta_ana,
+            ruta_libro_usuario(&dir, "ana").unwrap()
+        );
+
+        // Se registró el propietario, pero sin reclamo pendiente.
+        let metadatos = leer_metadatos_perfil(&dir).unwrap();
+
+        assert_eq!(
+            metadatos.libro_local_reclamado_por.as_deref(),
+            Some("ana")
+        );
+        assert!(metadatos.reclamo_en_curso.is_none());
+
+        // Simular el arranque posterior, todavía sin sesión.
+        let ruta_invitado =
+            resolver_ruta_para_usuario(&dir, None).unwrap();
+
+        assert_eq!(ruta_invitado, ruta_libro_local(&dir));
+
+        // Beto recibe otra ruta y no reclama el libro de Ana.
+        let ruta_beto =
+            resolver_ruta_para_usuario(&dir, Some("beto")).unwrap();
+
+        assert_ne!(ruta_ana, ruta_beto);
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
