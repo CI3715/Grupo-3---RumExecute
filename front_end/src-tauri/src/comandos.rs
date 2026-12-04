@@ -62,8 +62,11 @@ use crate::aplicacion::presupuestos::{
     ErrorPresupuesto,
 };
 use crate::aplicacion::registrar_movimiento::{
-    registrar_movimiento as ejecutar_registrar_movimiento, EntradaRegistrarMovimiento,
+    registrar_movimiento as ejecutar_registrar_movimiento,
+    registrar_movimiento_con_avisos as ejecutar_registrar_movimiento_con_avisos,
+    EntradaRegistrarMovimiento,
     ErrorRegistrarMovimiento,
+    ResultadoRegistrarMovimiento,
 };
 use crate::aplicacion::registrar_tasa::{
     registrar_tasa as ejecutar_registrar_tasa, ErrorRegistrarTasa,
@@ -268,6 +271,35 @@ pub fn registrar_movimiento(
             ErrorRegistrarMovimiento::Repositorio(error) => ErrorComando::Tecnico(error.0),
         },
     )
+}
+
+#[tauri::command]
+pub fn registrar_movimiento_con_avisos(
+    entrada: EntradaRegistrarMovimiento,
+    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+) -> Result<ResultadoRegistrarMovimiento, ErrorComando> {
+    let mut repositorio = repositorio.lock().map_err(|error| {
+        ErrorComando::Tecnico(format!(
+            "No se pudo acceder al libro local: {error}"
+        ))
+    })?;
+
+    let mut ids = GeneradorIdUuid;
+
+    ejecutar_registrar_movimiento_con_avisos(
+        &mut *repositorio,
+        &RelojSistema,
+        &mut ids,
+        entrada,
+    )
+    .map_err(|error| match error {
+        ErrorRegistrarMovimiento::Validacion(error) => {
+            ErrorComando::Validacion(error)
+        }
+        ErrorRegistrarMovimiento::Repositorio(error) => {
+            ErrorComando::Tecnico(error.0)
+        }
+    })
 }
 
 #[tauri::command]

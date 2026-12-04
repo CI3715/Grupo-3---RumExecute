@@ -122,6 +122,7 @@ pub fn run() {
             comandos::consultar_presupuestos_mes,
             comandos::consultar_gasto_por_categoria,
             comandos::sugerir_categoria,
+            comandos::registrar_movimiento_con_avisos,
             comandos_sincronizacion::exportar_copia_seguridad,
             comandos_sincronizacion::importar_copia_seguridad,
             comandos_sincronizacion::obtener_configuracion_sincronizacion,
