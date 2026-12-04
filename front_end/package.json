@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "tsc --noEmit",
-    "test": "npx tsx --test tests/**/*.test.ts",
+    "test": "tsx --test tests/*.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -23,6 +23,7 @@
     "@types/node": "26.6.4",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   }
 }
