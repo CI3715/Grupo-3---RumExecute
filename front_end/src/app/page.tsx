@@ -549,10 +549,13 @@ export default function HomePage() {
                   cargarCategoriasTauri();
                 }}
                 onRegistrarMovimiento={async (m) => {
-                  const ok = await handleRegistrarMovimiento(m);
+                  const ok = await handleRegistrarMovimiento(m, (avisosTauri) => {
+                    setAvisosPresupuesto((prev) => [...avisosTauri, ...prev]);
+                  });
                   if (ok && cuentaActivaDetalle) {
                     abrirDetalleCuenta(cuentaActivaDetalle.id);
-                    if (m.tipo === "gasto") {
+                    const enModoTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+                    if (!enModoTauri && m.tipo === "gasto") {
                       const mesMov = (m.fecha || "").slice(0, 7) || obtenerMesActualISO();
                       const montoNum = parseFloat(m.monto.replace(",", ".")) || 0;
                       const movSimulado = {
