@@ -3,17 +3,21 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { downloadDir, join } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useAuth } from "../context/AuthContext";
 import {
-  ConfiguracionSyncDispositivos,
+  DestinoSyncItem,
   InformeSincronizacionDispositivos,
+  ProtocoloGit,
   ResumenImportacion,
   TipoDestinoSync,
   actualizarCredencialesGit,
+  agregarOGuardarDestinoSync,
+  eliminarDestinoSync,
   exportarCopiaSeguridad,
-  guardarConfiguracionSync,
   importarCopiaSeguridad,
-  obtenerConfiguracionSync,
-  sincronizarDispositivosAhora,
+  listarDestinosSync,
+  sincronizarDestinoEspecifico,
+  sincronizarTodosLosDestinos,
 } from "../services/respaldoService";
 
 interface VistaRespaldoProps {
@@ -30,6 +34,8 @@ const cardStyle: React.CSSProperties = {
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps) {
+  const { ultimaExportacion, registrarUltimaExportacion } = useAuth();
+
   const [subTab, setSubTab] = useState<"copias" | "dispositivos">("copias");
   const [aviso, setAviso] = useState<{ tipo: "exito" | "error"; texto: string } | null>(null);
 
@@ -42,11 +48,6 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
   const [errorFraseExport2, setErrorFraseExport2] = useState<string | null>(null);
   const [confirmarExportSinCifrar, setConfirmarExportSinCifrar] = useState(false);
   const [exportando, setExportando] = useState(false);
-  const [ultimoExport, setUltimoExport] = useState<{
-    ruta: string;
-    eventos: number;
-    cifrado: boolean;
-  } | null>(null);
 
   // Estado de Importación
   const [rutaImportar, setRutaImportar] = useState("");
@@ -58,49 +59,52 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
   const [importando, setImportando] = useState(false);
   const [resumenImportacion, setResumenImportacion] = useState<ResumenImportacion | null>(null);
 
-  // Estado de Sincronización entre dispositivos
-  const [configSync, setConfigSync] = useState<ConfiguracionSyncDispositivos | null>(null);
-  const [editandoDestino, setEditandoDestino] = useState(false);
+  // Estado de Múltiples Destinos de Sincronización
+  const [destinos, setDestinos] = useState<DestinoSyncItem[]>([]);
+  const [mostrarFormDestino, setMostrarFormDestino] = useState(false);
+  const [aliasDestino, setAliasDestino] = useState("");
   const [tipoDestino, setTipoDestino] = useState<TipoDestinoSync>("git");
+  const [protocoloGit, setProtocoloGit] = useState<ProtocoloGit>("ssh");
   const [rutaOUrl, setRutaOUrl] = useState("");
   const [usuarioGit, setUsuarioGit] = useState("");
   const [tokenGit, setTokenGit] = useState("");
   const [fraseSync, setFraseSync] = useState("");
+  const [errorFraseSync, setErrorFraseSync] = useState<string | null>(null);
   const [guardandoDestino, setGuardandoDestino] = useState(false);
+  const [destinoPorEliminar, setDestinoPorEliminar] = useState<DestinoSyncItem | null>(null);
 
-  // Actualización rápida de credenciales Git
+  // Actualización rápida de credenciales Git (HTTPS)
   const [mostrarFormCredenciales, setMostrarFormCredenciales] = useState(false);
   const [credUsuario, setCredUsuario] = useState("");
   const [credToken, setCredToken] = useState("");
   const [actualizandoCreds, setActualizandoCreds] = useState(false);
 
-  // Sincronización ahora
-  const [sincronizando, setSincronizando] = useState(false);
+  // Sincronización
+  const [sincronizandoId, setSincronizandoId] = useState<string | null>(null);
+  const [sincronizandoTodos, setSincronizandoTodos] = useState(false);
   const [informeSync, setInformeSync] = useState<InformeSincronizacionDispositivos | null>(null);
 
-  const cargarConfig = useCallback(async () => {
-    const cfg = await obtenerConfiguracionSync();
-    setConfigSync(cfg);
-    if (cfg?.configurado) {
-      setTipoDestino(cfg.tipo);
-      setRutaOUrl(cfg.ruta_o_url);
-      setUsuarioGit(cfg.usuario_git || "");
+  const cargarDestinos = useCallback(async () => {
+    const lista = await listarDestinosSync();
+    setDestinos(lista);
+    if (lista.length === 0) {
+      setMostrarFormDestino(true);
     }
   }, []);
 
   useEffect(() => {
-    cargarConfig();
+    cargarDestinos();
     if (enTauri()) {
       const hoy = new Date().toISOString().slice(0, 10);
       downloadDir()
         .then((dir) => join(dir, `cuentas-claras-respaldo-${hoy}.ccbak`))
         .then((ruta) => {
           setRutaExportar((prev) => prev || ruta);
-          setRutaImportar((prev) => prev || ruta);
+          setRutaImportar((prev) => prev || (ultimaExportacion?.ruta || ruta));
         })
         .catch(() => {});
     }
-  }, [cargarConfig]);
+  }, [cargarDestinos, ultimaExportacion?.ruta]);
 
   const handleExportar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,10 +147,11 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
         URL.revokeObjectURL(url);
       }
 
-      setUltimoExport({
+      registrarUltimaExportacion({
         ruta: res.ruta_o_nombre,
         eventos: res.cantidad_eventos,
         cifrado: res.cifrado,
+        fecha: new Date().toISOString(),
       });
       setFraseExport1("");
       setFraseExport2("");
@@ -175,6 +180,7 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
     setArchivoNombreWeb(file.name);
     setRutaImportar(file.name);
     setConfirmarImportacion(false);
+    setErrorFraseImportar(null);
     const reader = new FileReader();
     reader.onload = () => {
       setArchivoContenidoWeb(typeof reader.result === "string" ? reader.result : "");
@@ -230,71 +236,113 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
     }
   };
 
-  const handleGuardarDestino = async (e: React.FormEvent) => {
+  const handleAgregarDestino = async (e: React.FormEvent) => {
     e.preventDefault();
     setAviso(null);
+    setErrorFraseSync(null);
+
     if (!rutaOUrl.trim()) {
       setAviso({
         tipo: "error",
         texto:
           tipoDestino === "git"
-            ? "Ingresa la URL del repositorio Git privado."
+            ? "Ingresa la dirección del repositorio Git."
             : "Ingresa la ruta de la carpeta compartida.",
       });
       return;
     }
     if (fraseSync.length < 12) {
-      setAviso({
-        tipo: "error",
-        texto: "La frase de paso de sincronización debe tener al menos 12 caracteres.",
-      });
+      setErrorFraseSync("La frase de paso debe tener al menos 12 caracteres.");
       return;
     }
 
     setGuardandoDestino(true);
     try {
-      const cfg = await guardarConfiguracionSync({
+      await agregarOGuardarDestinoSync({
+        alias: aliasDestino.trim() || undefined,
         tipo: tipoDestino,
+        protocolo_git: tipoDestino === "git" ? protocoloGit : undefined,
         ruta_o_url: rutaOUrl.trim(),
-        usuario_git: tipoDestino === "git" ? usuarioGit.trim() : undefined,
-        token_o_clave_git: tipoDestino === "git" ? tokenGit.trim() : undefined,
+        usuario_git: tipoDestino === "git" && protocoloGit === "https" ? usuarioGit.trim() : undefined,
+        token_o_clave_git: tipoDestino === "git" && protocoloGit === "https" ? tokenGit.trim() : undefined,
         frase_paso: fraseSync,
       });
-      setConfigSync(cfg);
-      setEditandoDestino(false);
+      await cargarDestinos();
+      setMostrarFormDestino(false);
+      setAliasDestino("");
+      setRutaOUrl("");
+      setUsuarioGit("");
       setTokenGit("");
       setFraseSync("");
       setAviso({
         tipo: "exito",
-        texto: "Destino de sincronización guardado de forma segura en este dispositivo.",
+        texto: "Destino de sincronización agregado de forma segura en este dispositivo.",
       });
     } catch (err: any) {
-      setAviso({ tipo: "error", texto: err?.message || "No se pudo guardar el destino." });
+      const msg = err?.message || "No se pudo guardar el destino.";
+      if (msg.toLowerCase().includes("frase")) {
+        setErrorFraseSync(msg);
+      } else {
+        setAviso({ tipo: "error", texto: msg });
+      }
     } finally {
       setGuardandoDestino(false);
     }
   };
 
-  const handleSincronizarAhora = async () => {
+  const handleSincronizarUno = async (dst: DestinoSyncItem) => {
     setAviso(null);
-    setSincronizando(true);
+    setSincronizandoId(dst.id);
     try {
-      const inf = await sincronizarDispositivosAhora();
+      const inf = await sincronizarDestinoEspecifico(dst);
       setInformeSync(inf);
-      await cargarConfig();
+      await cargarDestinos();
       await onLibroActualizado();
       setAviso({
         tipo: "exito",
-        texto: `Sincronización completada: ${inf.enviados} enviados, ${inf.recibidos} recibidos.`,
+        texto: `${dst.alias}: ${inf.enviados} enviados, ${inf.recibidos} recibidos.`,
       });
     } catch (err: any) {
       const msg = err?.message || "No se pudo completar la sincronización.";
       if (msg.toLowerCase().includes("credencial") || msg.toLowerCase().includes("autentica")) {
         setMostrarFormCredenciales(true);
       }
-      setAviso({ tipo: "error", texto: msg });
+      setAviso({ tipo: "error", texto: `${dst.alias}: ${msg}` });
     } finally {
-      setSincronizando(false);
+      setSincronizandoId(null);
+    }
+  };
+
+  const handleSincronizarTodos = async () => {
+    setAviso(null);
+    setSincronizandoTodos(true);
+    try {
+      const res = await sincronizarTodosLosDestinos();
+      setInformeSync({
+        enviados: res.total_enviados,
+        recibidos: res.total_recibidos,
+        rechazados: res.rechazados,
+        fecha_ultima_sincronizacion: res.fecha,
+      });
+      await cargarDestinos();
+      await onLibroActualizado();
+      if (res.destinos_fallidos.length > 0) {
+        setAviso({
+          tipo: res.destinos_exitosos > 0 ? "exito" : "error",
+          texto: `Sincronizados ${res.destinos_exitosos} destino(s). Fallaron ${res.destinos_fallidos.length}: ${res.destinos_fallidos
+            .map((f) => `${f.alias} (${f.motivo})`)
+            .join(" · ")}`,
+        });
+      } else {
+        setAviso({
+          tipo: "exito",
+          texto: `Todos los destinos sincronizados (${res.total_enviados} enviados, ${res.total_recibidos} recibidos).`,
+        });
+      }
+    } catch (err: any) {
+      setAviso({ tipo: "error", texto: err?.message || "No se pudo sincronizar los destinos." });
+    } finally {
+      setSincronizandoTodos(false);
     }
   };
 
@@ -313,7 +361,6 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
         tipo: "exito",
         texto: "Credenciales de Git actualizadas en el almacén seguro del sistema.",
       });
-      await cargarConfig();
     } catch (err: any) {
       setAviso({ tipo: "error", texto: err?.message || "No se pudieron actualizar las credenciales." });
     } finally {
@@ -349,7 +396,7 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
             }}
             className={subTab === "dispositivos" ? "btn btn-primary" : "btn btn-secondary"}
           >
-            Sincronizar Dispositivos
+            Sincronizar Dispositivos ({destinos.length})
           </button>
         </div>
       </div>
@@ -523,11 +570,28 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
               </button>
             )}
 
-            {ultimoExport && (
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)", borderTop: "1px solid var(--border-subtle)", paddingTop: "10px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            {ultimaExportacion && (
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "var(--text-secondary)",
+                  borderTop: "1px solid var(--border-subtle)",
+                  paddingTop: "10px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "10px",
+                  flexWrap: "wrap",
+                }}
+              >
                 <span>
-                  Última exportación: <strong>{ultimoExport.ruta}</strong> ({ultimoExport.eventos} eventos,{" "}
-                  {ultimoExport.cifrado ? "cifrada" : "sin cifrar"}).
+                  Última exportación de la sesión: <strong>{ultimaExportacion.ruta}</strong> ({ultimaExportacion.eventos} eventos,{" "}
+                  {ultimaExportacion.cifrado ? "cifrada" : "sin cifrar"} ·{" "}
+                  {new Date(ultimaExportacion.fecha).toLocaleTimeString("es-VE", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  ).
                 </span>
                 {enTauri() && (
                   <button
@@ -535,7 +599,7 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
                     className="btn btn-secondary"
                     style={{ fontSize: "11.5px", padding: "4px 10px" }}
                     onClick={() => {
-                      revealItemInDir(ultimoExport.ruta).catch(() => {});
+                      revealItemInDir(ultimaExportacion.ruta).catch(() => {});
                     }}
                   >
                     Ver en carpeta
@@ -563,6 +627,7 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
                   onChange={(e) => {
                     setRutaImportar(e.target.value);
                     setConfirmarImportacion(false);
+                    setErrorFraseImportar(null);
                   }}
                   placeholder="Ej. C:\Respaldos\cuentas-claras.ccbak"
                   className="form-input"
@@ -684,88 +749,161 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
 
       {subTab === "dispositivos" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-          {/* Estado actual y Sincronizar ahora */}
-          <div style={{ ...cardStyle, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "16px" }}>
+          {/* Cabecera de destinos múltiples */}
+          <div style={{ ...cardStyle, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "14px" }}>
             <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <h2 style={{ fontSize: "17px", fontWeight: 800 }}>
-                  {configSync?.configurado
-                    ? configSync.tipo === "git"
-                      ? "Repositorio Git privado"
-                      : "Carpeta compartida"
-                    : "Sin destino configurado"}
-                </h2>
-                {configSync?.configurado && (
-                  <span
-                    style={{
-                      fontSize: "11px",
-                      fontWeight: 700,
-                      padding: "2px 9px",
-                      borderRadius: "10px",
-                      backgroundColor: "#ECFDF5",
-                      color: "#065F46",
-                    }}
-                  >
-                    Configurado
-                  </span>
-                )}
-              </div>
-              <p style={{ fontSize: "13px", color: "var(--text-secondary)", marginTop: "4px" }}>
-                {configSync?.configurado
-                  ? configSync.ruta_o_url
-                  : "Configura un repositorio Git privado o una carpeta compartida (Syncthing, Drive, Dropbox) para mantener tus dispositivos al día."}
-              </p>
-              <p style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
-                {configSync?.fecha_ultima_sincronizacion
-                  ? `Última sincronización exitosa: ${new Date(configSync.fecha_ultima_sincronizacion).toLocaleString("es-VE")}`
-                  : "Aún no se ha sincronizado este dispositivo."}
+              <h2 style={{ fontSize: "17px", fontWeight: 800 }}>
+                Destinos de sincronización ({destinos.length})
+              </h2>
+              <p style={{ fontSize: "13px", color: "var(--text-secondary)", marginTop: "3px" }}>
+                Puedes mantener uno o varios repositorios Git (SSH o HTTPS) y carpetas compartidas sincronizadas al mismo tiempo.
               </p>
             </div>
-
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              {configSync?.configurado && configSync.tipo === "carpeta" && enTauri() && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    revealItemInDir(configSync.ruta_o_url).catch(() => {});
-                  }}
-                  className="btn btn-secondary"
-                >
-                  Ver carpeta
-                </button>
-              )}
-              {configSync?.configurado && configSync.tipo === "git" && (
+              {destinos.some((d) => d.tipo === "git" && d.protocolo_git === "https") && (
                 <button
                   type="button"
                   onClick={() => setMostrarFormCredenciales(!mostrarFormCredenciales)}
                   className="btn btn-secondary"
                 >
-                  Actualizar credenciales Git
+                  Credenciales Git HTTPS
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setEditandoDestino(!editandoDestino)}
+                onClick={() => setMostrarFormDestino(!mostrarFormDestino)}
                 className="btn btn-secondary"
               >
-                {editandoDestino
-                  ? "Cerrar configuración"
-                  : configSync?.configurado
-                  ? "Cambiar destino"
-                  : "Configurar destino"}
+                {mostrarFormDestino ? "Cerrar formulario" : "+ Agregar destino"}
               </button>
-              {configSync?.configurado && (
+              {destinos.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleSincronizarAhora}
-                  disabled={sincronizando}
+                  onClick={handleSincronizarTodos}
+                  disabled={sincronizandoTodos || sincronizandoId !== null}
                   className="btn btn-primary"
                 >
-                  {sincronizando ? "Sincronizando..." : "Sincronizar ahora"}
+                  {sincronizandoTodos ? "Sincronizando..." : "Sincronizar ahora"}
                 </button>
               )}
             </div>
           </div>
+
+          {destinoPorEliminar && (
+            <div
+              style={{
+                ...cardStyle,
+                backgroundColor: "#FEF2F2",
+                borderColor: "#FCA5A5",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+              }}
+            >
+              <span style={{ fontSize: "13px", color: "#991B1B", fontWeight: 600 }}>
+                ¿Quitar el destino <strong>{destinoPorEliminar.alias}</strong> ({destinoPorEliminar.ruta_o_url}) de este dispositivo? Tus datos locales no se borrarán.
+              </span>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button type="button" onClick={() => setDestinoPorEliminar(null)} className="btn btn-secondary">
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={async () => {
+                    const lista = await eliminarDestinoSync(destinoPorEliminar.id);
+                    setDestinos(lista);
+                    setDestinoPorEliminar(null);
+                    setAviso({ tipo: "exito", texto: "Destino eliminado de la lista." });
+                  }}
+                >
+                  Confirmar eliminación
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Lista de destinos configurados */}
+          {destinos.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {destinos.map((dst) => (
+                <div
+                  key={dst.id}
+                  style={{
+                    ...cardStyle,
+                    padding: "16px 20px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "12px",
+                  }}
+                >
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: "15px" }}>{dst.alias}</strong>
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: "10px",
+                          backgroundColor: dst.tipo === "git" ? "#EFF6FF" : "#ECFDF5",
+                          color: dst.tipo === "git" ? "#1E40AF" : "#065F46",
+                        }}
+                      >
+                        {dst.tipo === "git"
+                          ? `Git · ${(dst.protocolo_git || "ssh").toUpperCase()}`
+                          : "Carpeta compartida"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "12.5px", color: "var(--text-secondary)", marginTop: "3px" }}>
+                      {dst.ruta_o_url}
+                    </div>
+                    <div style={{ fontSize: "11.5px", color: "var(--text-muted)", marginTop: "2px" }}>
+                      {dst.fecha_ultima_sincronizacion
+                        ? `Última sincronización: ${new Date(dst.fecha_ultima_sincronizacion).toLocaleString("es-VE")}`
+                        : "Aún no sincronizado"}
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    {dst.tipo === "carpeta" && enTauri() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          revealItemInDir(dst.ruta_o_url).catch(() => {});
+                        }}
+                        className="btn btn-secondary"
+                        style={{ fontSize: "12px", padding: "6px 10px" }}
+                      >
+                        Ver carpeta
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSincronizarUno(dst)}
+                      disabled={sincronizandoId !== null || sincronizandoTodos}
+                      className="btn btn-secondary"
+                      style={{ fontSize: "12px", padding: "6px 12px" }}
+                    >
+                      {sincronizandoId === dst.id ? "Sincronizando..." : "Sincronizar"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDestinoPorEliminar(dst)}
+                      className="btn btn-secondary"
+                      style={{ fontSize: "12px", padding: "6px 10px", color: "#DC2626" }}
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {informeSync && (
             <div style={{ ...cardStyle, backgroundColor: "#F8FAFC" }}>
@@ -799,7 +937,7 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
 
           {mostrarFormCredenciales && (
             <form onSubmit={handleActualizarCredenciales} style={{ ...cardStyle, border: "2px solid #2563EB", display: "flex", flexDirection: "column", gap: "12px" }}>
-              <h3 style={{ fontSize: "15.5px", fontWeight: 800 }}>Actualizar credenciales de Git</h3>
+              <h3 style={{ fontSize: "15.5px", fontWeight: 800 }}>Actualizar credenciales de Git (HTTPS)</h3>
               <p style={{ fontSize: "12.5px", color: "var(--text-secondary)" }}>
                 Las credenciales se guardan únicamente en el almacén seguro del sistema operativo, nunca dentro del repositorio ni en el respaldo.
               </p>
@@ -832,16 +970,16 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
             </form>
           )}
 
-          {(editandoDestino || !configSync?.configurado) && (
-            <form onSubmit={handleGuardarDestino} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: "14px" }}>
-              <h3 style={{ fontSize: "16px", fontWeight: 800 }}>Configurar destino de sincronización</h3>
+          {mostrarFormDestino && (
+            <form onSubmit={handleAgregarDestino} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: "14px" }}>
+              <h3 style={{ fontSize: "16px", fontWeight: 800 }}>Agregar destino de sincronización</h3>
               <div className="tab-grid" style={{ margin: 0, maxWidth: "420px" }}>
                 <button
                   type="button"
                   onClick={() => setTipoDestino("git")}
                   className={`tab-btn ${tipoDestino === "git" ? "active-income" : ""}`}
                 >
-                  Repositorio Git remoto
+                  Repositorio Git
                 </button>
                 <button
                   type="button"
@@ -853,8 +991,47 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
               </div>
 
               <div className="form-group">
+                <label className="form-label">Nombre identificador (opcional)</label>
+                <input
+                  type="text"
+                  value={aliasDestino}
+                  onChange={(e) => setAliasDestino(e.target.value)}
+                  placeholder={tipoDestino === "git" ? "Ej. GitHub Personal" : "Ej. Carpeta Syncthing / Drive"}
+                  className="form-input"
+                />
+              </div>
+
+              {tipoDestino === "git" && (
+                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+                    Protocolo:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setProtocoloGit("ssh")}
+                    className={protocoloGit === "ssh" ? "btn btn-primary" : "btn btn-secondary"}
+                    style={{ fontSize: "12px", padding: "5px 12px" }}
+                  >
+                    SSH (Recomendado)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProtocoloGit("https")}
+                    className={protocoloGit === "https" ? "btn btn-primary" : "btn btn-secondary"}
+                    style={{ fontSize: "12px", padding: "5px 12px" }}
+                  >
+                    HTTPS
+                  </button>
+                </div>
+              )}
+
+              <div className="form-group">
                 <label className="form-label">
-                  {tipoDestino === "git" ? "URL del repositorio Git privado" : "Ruta de la carpeta compartida"}
+                  {tipoDestino === "git"
+                    ? protocoloGit === "ssh"
+                      ? "Dirección SSH del repositorio Git"
+                      : "URL HTTPS del repositorio Git privado"
+                    : "Ruta de la carpeta compartida"}
                 </label>
                 <input
                   type="text"
@@ -862,15 +1039,22 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
                   onChange={(e) => setRutaOUrl(e.target.value)}
                   placeholder={
                     tipoDestino === "git"
-                      ? "https://github.com/tu-usuario/cuentas-claras-respaldo.git"
+                      ? protocoloGit === "ssh"
+                        ? "git@github.com:tu-usuario/cuentas-claras-respaldo.git"
+                        : "https://github.com/tu-usuario/cuentas-claras-respaldo.git"
                       : "C:\\Users\\TuUsuario\\Syncthing\\CuentasClaras"
                   }
                   className="form-input"
                   required
                 />
+                {tipoDestino === "git" && protocoloGit === "ssh" && (
+                  <span className="helper-text">
+                    Utiliza tu clave SSH local configurada en tu equipo sin almacenar contraseñas ni tokens.
+                  </span>
+                )}
               </div>
 
-              {tipoDestino === "git" && (
+              {tipoDestino === "git" && protocoloGit === "https" && (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                   <div className="form-group">
                     <label className="form-label">Usuario de Git</label>
@@ -900,19 +1084,23 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
                 <input
                   type="password"
                   value={fraseSync}
-                  onChange={(e) => setFraseSync(e.target.value)}
+                  onChange={(e) => {
+                    setFraseSync(e.target.value);
+                    setErrorFraseSync(null);
+                  }}
                   placeholder="Misma frase en todos tus dispositivos"
-                  className="form-input"
+                  className={`form-input ${errorFraseSync ? "input-error" : ""}`}
                   required
                 />
+                {errorFraseSync && <span className="error-text">{errorFraseSync}</span>}
                 <span className="helper-text">
-                  Todos los archivos enviados se cifran en tu dispositivo antes de escribirse en el destino. La frase se resguarda en el almacén seguro del sistema.
+                  Todos los archivos enviados se cifran en tu dispositivo antes de escribirse en el destino.
                 </span>
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-                {configSync?.configurado && (
-                  <button type="button" onClick={() => setEditandoDestino(false)} className="btn btn-secondary">
+                {destinos.length > 0 && (
+                  <button type="button" onClick={() => setMostrarFormDestino(false)} className="btn btn-secondary">
                     Cancelar
                   </button>
                 )}

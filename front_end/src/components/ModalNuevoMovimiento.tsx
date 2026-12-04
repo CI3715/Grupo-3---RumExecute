@@ -1,6 +1,14 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { MovimientoItem } from "./ModalCorregirMovimiento";
+import {
+  CategoriaNodo,
+  SugerenciaCategoriaResultado,
+  formatearRutaCategoria,
+  listarCategoriasArbol,
+  sugerirCategoriaLocal,
+} from "../services/presupuestosService";
 import SelectorEmoji from "./SelectorEmoji";
 import {
   CATEGORIAS_GASTO,
@@ -39,6 +47,7 @@ interface ModalNuevoMovimientoProps {
   tipoInicial?: "gasto" | "ingreso";
   categoriasGasto?: string[];
   categoriasIngreso?: string[];
+  movimientosPorCuenta?: Record<string, MovimientoItem[]>;
   onCrearCategoria?: (entrada: { nombre: string; tipo: "gasto" | "ingreso" }) => Promise<boolean>;
   onSubmit: (entrada: EntradaMovimientoForm) => Promise<boolean>;
   errorExterno?: ErrorValidacion | null;
@@ -51,6 +60,7 @@ export default function ModalNuevoMovimiento({
   tipoInicial = "gasto",
   categoriasGasto = CATEGORIAS_GASTO,
   categoriasIngreso = CATEGORIAS_INGRESO,
+  movimientosPorCuenta = {},
   onCrearCategoria,
   onSubmit,
   errorExterno,
@@ -59,6 +69,9 @@ export default function ModalNuevoMovimiento({
   const [monto, setMonto] = useState("");
   const [fecha, setFecha] = useState("");
   const [categoria, setCategoria] = useState("");
+  const [arbolCategorias, setArbolCategorias] = useState<CategoriaNodo[]>([]);
+  const [sugerencia, setSugerencia] = useState<SugerenciaCategoriaResultado | null>(null);
+  const [usuarioEligioManual, setUsuarioEligioManual] = useState(false);
   const [mostrarCrearCategoria, setMostrarCrearCategoria] = useState(false);
   const [nombreNuevaCategoria, setNombreNuevaCategoria] = useState("");
   const [emojiNuevaCategoria, setEmojiNuevaCategoria] = useState("🛒");
@@ -84,9 +97,42 @@ export default function ModalNuevoMovimiento({
       setNota("");
       setConfirmaNegativo(false);
       setConfirmando(false);
+      setSugerencia(null);
+      setUsuarioEligioManual(false);
       setErrorActivo(null);
+      listarCategoriasArbol(categoriasGasto, categoriasIngreso)
+        .then((lista) => setArbolCategorias(lista))
+        .catch(() => {});
     }
   }, [isOpen]);
+
+  // Sugerencia automática de categoría al escribir el concepto de un gasto manual
+  useEffect(() => {
+    if (!isOpen || tipo !== "gasto") {
+      setSugerencia(null);
+      return;
+    }
+    const texto = nota.trim();
+    if (!texto) {
+      setSugerencia(null);
+      return;
+    }
+    let cancelado = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await sugerirCategoriaLocal(texto, movimientosPorCuenta, arbolCategorias);
+        if (cancelado) return;
+        setSugerencia(res);
+        if (res && !usuarioEligioManual) {
+          setCategoria(res.nombre_completo);
+        }
+      } catch {}
+    }, 120);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [nota, tipo, isOpen, movimientosPorCuenta, arbolCategorias, usuarioEligioManual]);
 
   useEffect(() => {
     if (errorExterno) setErrorActivo(errorExterno);
@@ -423,23 +469,73 @@ export default function ModalNuevoMovimiento({
                     setNombreNuevaCategoria("");
                   } else {
                     setCategoria(e.target.value);
+                    setUsuarioEligioManual(true);
                     if (tieneError("categoria")) setErrorActivo(null);
                   }
                 }}
                 className={`form-select ${tieneError("categoria") && !mostrarCrearCategoria ? "input-error" : ""}`}
                 disabled={cargando || guardandoCategoria}
               >
-                {categoriasActuales.map((cat) => {
-                  const yaTieneEmoji = /\p{Extended_Pictographic}/u.test(cat.slice(0, 4));
-                  const textoVisual = yaTieneEmoji ? cat : `${ICONOS_CATEGORIAS[cat] || "🏷️"} ${cat}`;
-                  return (
-                    <option key={cat} value={cat}>
-                      {textoVisual}
-                    </option>
+                {(() => {
+                  const opcionesArbol = arbolCategorias
+                    .filter((c) => c.tipo === tipo && !c.archivada)
+                    .map((c) => formatearRutaCategoria(c.id, arbolCategorias));
+                  const opcionesFinales = Array.from(
+                    new Set([...opcionesArbol, ...categoriasActuales])
                   );
-                })}
+                  return opcionesFinales.map((cat) => {
+                    const yaTieneEmoji = /\p{Extended_Pictographic}/u.test(cat.slice(0, 4));
+                    const textoVisual = yaTieneEmoji ? cat : `${ICONOS_CATEGORIAS[cat] || "🏷️"} ${cat}`;
+                    return (
+                      <option key={cat} value={cat}>
+                        {textoVisual}
+                      </option>
+                    );
+                  });
+                })()}
                 <option value="__crear_nueva__">➕ + Crear nueva categoría...</option>
               </select>
+              {sugerencia && tipo === "gasto" && (
+                <div
+                  style={{
+                    marginTop: "6px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    padding: "6px 10px",
+                    borderRadius: "8px",
+                    backgroundColor: "#EFF6FF",
+                    border: "1px solid #BFDBFE",
+                    fontSize: "12px",
+                    color: "#1E40AF",
+                  }}
+                >
+                  <span>
+                    <strong>Sugerida:</strong> {sugerencia.nombre_completo} · <em>{sugerencia.motivo}</em>
+                  </span>
+                  {categoria !== sugerencia.nombre_completo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoria(sugerencia.nombre_completo);
+                        setUsuarioEligioManual(false);
+                      }}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "#1D4ED8",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                        fontSize: "11.5px",
+                      }}
+                    >
+                      Usar
+                    </button>
+                  )}
+                </div>
+              )}
               {tieneError("categoria") && !mostrarCrearCategoria && (
                 <span className="error-text">{errorActivo?.mensaje}</span>
               )}

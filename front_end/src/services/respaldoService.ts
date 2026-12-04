@@ -24,6 +24,17 @@ export interface InformeSincronizacionDispositivos {
 }
 
 export type TipoDestinoSync = "git" | "carpeta";
+export type ProtocoloGit = "ssh" | "https";
+
+export interface DestinoSyncItem {
+  id: string;
+  alias: string;
+  tipo: TipoDestinoSync;
+  protocolo_git?: ProtocoloGit;
+  ruta_o_url: string;
+  usuario_git?: string;
+  fecha_ultima_sincronizacion?: string | null;
+}
 
 export interface ConfiguracionSyncDispositivos {
   configurado: boolean;
@@ -49,7 +60,10 @@ export interface EntradaImportarCopia {
 }
 
 export interface EntradaConfigurarSync {
+  id?: string;
+  alias?: string;
   tipo: TipoDestinoSync;
+  protocolo_git?: ProtocoloGit;
   ruta_o_url: string;
   usuario_git?: string;
   token_o_clave_git?: string;
@@ -59,6 +73,15 @@ export interface EntradaConfigurarSync {
 export interface EntradaActualizarCredencialesGit {
   usuario_git: string;
   token_o_clave_git: string;
+}
+
+export interface ResultadoSyncGlobalDestinos {
+  destinos_exitosos: number;
+  destinos_fallidos: Array<{ alias: string; motivo: string }>;
+  total_enviados: number;
+  total_recibidos: number;
+  rechazados: EventoRechazadoImportacion[];
+  fecha: string;
 }
 
 interface ResultadoExportacionTauri {
@@ -83,6 +106,7 @@ interface EstadoSincronizacionPersonalTauri {
 
 const STORAGE_KEY_LIBRO = "cuentas_claras_libro_local_v1";
 const STORAGE_KEY_SYNC_CFG = "cuentas_claras_e8_sync_config_v1";
+const STORAGE_KEY_DESTINOS = "cuentas_claras_e8_destinos_v2";
 const STORAGE_KEY_DISPOSITIVO = "cuentas_claras_e8_dispositivo_id";
 
 function obtenerDispositivoIdLocal(): string {
@@ -107,6 +131,28 @@ function normalizarErrorE8(err: any, fallback: string): Error {
   if (err?.codigo) error.codigo = err.codigo;
   if (err?.campo) error.campo = err.campo;
   return error;
+}
+
+export function esUrlGitSsh(url: string): boolean {
+  const u = url.trim();
+  return u.startsWith("git@") || u.startsWith("ssh://");
+}
+
+function leerDestinosLocales(): DestinoSyncItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_DESTINOS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarDestinosLocales(lista: DestinoSyncItem[]): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(STORAGE_KEY_DESTINOS, JSON.stringify(lista));
 }
 
 export async function exportarCopiaSeguridad(
@@ -207,11 +253,7 @@ export async function exportarCopiaSeguridad(
     const cifradoBytes = bytes.map((b, i) => b ^ keyBytes[i % keyBytes.length]);
     const b64 = btoa(String.fromCharCode(...cifradoBytes));
     const huella = btoa(entrada.frase_paso).slice(0, 12);
-    contenidoFinal = [
-      "CC_CIFRADO_V1",
-      `H=${huella}`,
-      b64,
-    ].join("\n");
+    contenidoFinal = ["CC_CIFRADO_V1", `H=${huella}`, b64].join("\n");
   }
 
   const nombre = entrada.cifrado
@@ -372,33 +414,60 @@ export async function importarCopiaSeguridad(
   };
 }
 
-export async function obtenerConfiguracionSync(): Promise<ConfiguracionSyncDispositivos | null> {
+// =========================================================================
+// Múltiples Destinos de Sincronización (Carpetas compartidas y Git SSH/HTTPS)
+// =========================================================================
+
+export async function listarDestinosSync(): Promise<DestinoSyncItem[]> {
+  const locales = leerDestinosLocales();
   if (enTauri()) {
     try {
       const estado = await invoke<EstadoSincronizacionPersonalTauri>(
         "obtener_configuracion_sincronizacion"
       );
-      if (!estado.destino) {
-        return {
-          configurado: false,
-          dispositivo_id: estado.dispositivo_id,
-          tipo: "git",
-          ruta_o_url: "",
-          fecha_ultima_sincronizacion: estado.fecha_ultima_sincronizacion,
-        };
+      if (estado.destino) {
+        const yaEsta = locales.some(
+          (d) => d.tipo === estado.destino!.tipo && d.ruta_o_url === estado.destino!.ubicacion
+        );
+        if (!yaEsta) {
+          const nuevo: DestinoSyncItem = {
+            id: `dst-tauri-${Date.now()}`,
+            alias:
+              estado.destino.tipo === "git"
+                ? "Repositorio Git principal"
+                : "Carpeta compartida principal",
+            tipo: estado.destino.tipo,
+            protocolo_git:
+              estado.destino.tipo === "git"
+                ? esUrlGitSsh(estado.destino.ubicacion)
+                  ? "ssh"
+                  : "https"
+                : undefined,
+            ruta_o_url: estado.destino.ubicacion,
+            fecha_ultima_sincronizacion: estado.fecha_ultima_sincronizacion,
+          };
+          const actualizada = [nuevo, ...locales];
+          guardarDestinosLocales(actualizada);
+          return actualizada;
+        }
       }
-      return {
-        configurado: true,
-        dispositivo_id: estado.dispositivo_id,
-        tipo: estado.destino.tipo,
-        ruta_o_url: estado.destino.ubicacion,
-        fecha_ultima_sincronizacion: estado.fecha_ultima_sincronizacion,
-      };
-    } catch {
-      return null;
-    }
+    } catch {}
   }
+  return locales;
+}
 
+export async function obtenerConfiguracionSync(): Promise<ConfiguracionSyncDispositivos | null> {
+  const destinos = await listarDestinosSync();
+  if (destinos.length > 0) {
+    const primero = destinos[0];
+    return {
+      configurado: true,
+      tipo: primero.tipo,
+      ruta_o_url: primero.ruta_o_url,
+      usuario_git: primero.usuario_git,
+      fecha_ultima_sincronizacion: primero.fecha_ultima_sincronizacion,
+    };
+  }
   if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SYNC_CFG);
@@ -408,13 +477,14 @@ export async function obtenerConfiguracionSync(): Promise<ConfiguracionSyncDispo
   }
 }
 
-export async function guardarConfiguracionSync(
+export async function agregarOGuardarDestinoSync(
   entrada: EntradaConfigurarSync
-): Promise<ConfiguracionSyncDispositivos> {
-  if (!entrada.ruta_o_url.trim()) {
+): Promise<DestinoSyncItem> {
+  const rutaLimpia = entrada.ruta_o_url.trim();
+  if (!rutaLimpia) {
     throw new Error(
       entrada.tipo === "git"
-        ? "Ingresa la URL del repositorio Git privado."
+        ? "Ingresa la URL del repositorio Git remoto."
         : "Ingresa la ruta de la carpeta compartida."
     );
   }
@@ -422,17 +492,27 @@ export async function guardarConfiguracionSync(
     throw new Error("La frase de paso de sincronización debe tener al menos 12 caracteres.");
   }
 
+  const protocoloGit: ProtocoloGit | undefined =
+    entrada.tipo === "git"
+      ? entrada.protocolo_git || (esUrlGitSsh(rutaLimpia) ? "ssh" : "https")
+      : undefined;
+
+  if (entrada.tipo === "git" && protocoloGit === "ssh" && !esUrlGitSsh(rutaLimpia)) {
+    throw new Error("Para Git por SSH usa un formato como git@github.com:usuario/repositorio.git");
+  }
+
   if (enTauri()) {
     try {
       await invoke("configurar_destino_sincronizacion", {
         tipo: entrada.tipo,
-        ubicacion: entrada.ruta_o_url.trim(),
+        ubicacion: rutaLimpia,
       });
       await invoke("guardar_frase_paso_sincronizacion", {
         frasePaso: entrada.frase_paso,
       });
       if (
         entrada.tipo === "git" &&
+        protocoloGit === "https" &&
         entrada.usuario_git?.trim() &&
         entrada.token_o_clave_git?.trim()
       ) {
@@ -441,24 +521,87 @@ export async function guardarConfiguracionSync(
           token: entrada.token_o_clave_git.trim(),
         });
       }
-      const actualizado = await obtenerConfiguracionSync();
-      if (actualizado) return actualizado;
     } catch (e) {
       throw normalizarErrorE8(e, "No se pudo guardar la configuración del destino.");
     }
   }
 
-  const cfg: ConfiguracionSyncDispositivos = {
-    configurado: true,
+  const destinos = leerDestinosLocales();
+  const aliasFinal =
+    entrada.alias?.trim() ||
+    (entrada.tipo === "git"
+      ? `Git (${protocoloGit === "ssh" ? "SSH" : "HTTPS"})`
+      : rutaLimpia.split(/[/\\]/).filter(Boolean).pop() || "Carpeta compartida");
+
+  const nuevoItem: DestinoSyncItem = {
+    id: entrada.id || `dst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    alias: aliasFinal,
     tipo: entrada.tipo,
-    ruta_o_url: entrada.ruta_o_url.trim(),
-    usuario_git: entrada.usuario_git?.trim() || undefined,
+    protocolo_git: protocoloGit,
+    ruta_o_url: rutaLimpia,
+    usuario_git: protocoloGit === "https" ? entrada.usuario_git?.trim() || undefined : undefined,
     fecha_ultima_sincronizacion: null,
   };
+
+  const existentesSinEste = destinos.filter(
+    (d) => d.id !== nuevoItem.id && !(d.tipo === nuevoItem.tipo && d.ruta_o_url === nuevoItem.ruta_o_url)
+  );
+  const nuevaLista = [nuevoItem, ...existentesSinEste];
+  guardarDestinosLocales(nuevaLista);
+
   if (typeof window !== "undefined") {
-    localStorage.setItem(STORAGE_KEY_SYNC_CFG, JSON.stringify(cfg));
+    localStorage.setItem(
+      STORAGE_KEY_SYNC_CFG,
+      JSON.stringify({
+        configurado: true,
+        tipo: nuevoItem.tipo,
+        ruta_o_url: nuevoItem.ruta_o_url,
+        usuario_git: nuevoItem.usuario_git,
+        fecha_ultima_sincronizacion: null,
+      })
+    );
   }
-  return cfg;
+
+  return nuevoItem;
+}
+
+export async function eliminarDestinoSync(destinoId: string): Promise<DestinoSyncItem[]> {
+  const nuevaLista = leerDestinosLocales().filter((d) => d.id !== destinoId);
+  guardarDestinosLocales(nuevaLista);
+
+  if (enTauri()) {
+    try {
+      if (nuevaLista.length > 0) {
+        await invoke("configurar_destino_sincronizacion", {
+          tipo: nuevaLista[0].tipo,
+          ubicacion: nuevaLista[0].ruta_o_url,
+        });
+      } else {
+        await invoke("configurar_destino_sincronizacion", {
+          tipo: null,
+          ubicacion: null,
+        });
+      }
+    } catch {}
+  }
+
+  if (nuevaLista.length === 0 && typeof window !== "undefined") {
+    localStorage.removeItem(STORAGE_KEY_SYNC_CFG);
+  }
+  return nuevaLista;
+}
+
+export async function guardarConfiguracionSync(
+  entrada: EntradaConfigurarSync
+): Promise<ConfiguracionSyncDispositivos> {
+  const item = await agregarOGuardarDestinoSync(entrada);
+  return {
+    configurado: true,
+    tipo: item.tipo,
+    ruta_o_url: item.ruta_o_url,
+    usuario_git: item.usuario_git,
+    fecha_ultima_sincronizacion: item.fecha_ultima_sincronizacion,
+  };
 }
 
 export async function actualizarCredencialesGit(
@@ -487,10 +630,25 @@ export async function actualizarCredencialesGit(
   }
 }
 
-export async function sincronizarDispositivosAhora(): Promise<InformeSincronizacionDispositivos> {
+export async function sincronizarDestinoEspecifico(
+  destino: DestinoSyncItem
+): Promise<InformeSincronizacionDispositivos> {
   if (enTauri()) {
     try {
-      return await invoke<InformeSincronizacionDispositivos>("sincronizar_libro_personal");
+      await invoke("configurar_destino_sincronizacion", {
+        tipo: destino.tipo,
+        ubicacion: destino.ruta_o_url,
+      });
+      const informe = await invoke<InformeSincronizacionDispositivos>(
+        "sincronizar_libro_personal"
+      );
+      const lista = leerDestinosLocales().map((d) =>
+        d.id === destino.id
+          ? { ...d, fecha_ultima_sincronizacion: informe.fecha_ultima_sincronizacion }
+          : d
+      );
+      guardarDestinosLocales(lista);
+      return informe;
     } catch (e) {
       throw normalizarErrorE8(
         e,
@@ -499,23 +657,74 @@ export async function sincronizarDispositivosAhora(): Promise<InformeSincronizac
     }
   }
 
-  const cfg = await obtenerConfiguracionSync();
-  if (!cfg || !cfg.configurado) {
-    throw new Error("Configura primero un destino de sincronización.");
-  }
-
   const ahora = new Date().toISOString();
-  if (typeof window !== "undefined") {
-    localStorage.setItem(
-      STORAGE_KEY_SYNC_CFG,
-      JSON.stringify({ ...cfg, fecha_ultima_sincronizacion: ahora })
-    );
-  }
-
+  const lista = leerDestinosLocales().map((d) =>
+    d.id === destino.id ? { ...d, fecha_ultima_sincronizacion: ahora } : d
+  );
+  guardarDestinosLocales(lista);
   return {
     enviados: 0,
     recibidos: 0,
     rechazados: [],
     fecha_ultima_sincronizacion: ahora,
+  };
+}
+
+export async function sincronizarDispositivosAhora(): Promise<InformeSincronizacionDispositivos> {
+  const destinos = await listarDestinosSync();
+  if (destinos.length === 0) {
+    throw new Error("Configura primero al menos un repositorio Git o una carpeta compartida.");
+  }
+  if (destinos.length === 1) {
+    return sincronizarDestinoEspecifico(destinos[0]);
+  }
+  const res = await sincronizarTodosLosDestinos();
+  if (res.destinos_exitosos === 0 && res.destinos_fallidos.length > 0) {
+    throw new Error(res.destinos_fallidos[0].motivo);
+  }
+  return {
+    enviados: res.total_enviados,
+    recibidos: res.total_recibidos,
+    rechazados: res.rechazados,
+    fecha_ultima_sincronizacion: res.fecha,
+  };
+}
+
+export async function sincronizarTodosLosDestinos(): Promise<ResultadoSyncGlobalDestinos> {
+  const destinos = await listarDestinosSync();
+  let exitosos = 0;
+  let totalEnviados = 0;
+  let totalRecibidos = 0;
+  const fallidos: Array<{ alias: string; motivo: string }> = [];
+  const rechazados: EventoRechazadoImportacion[] = [];
+  let ultimaFecha = new Date().toISOString();
+
+  for (const dst of destinos) {
+    try {
+      const inf = await sincronizarDestinoEspecifico(dst);
+      exitosos++;
+      totalEnviados += inf.enviados;
+      totalRecibidos += inf.recibidos;
+      if (inf.rechazados?.length) {
+        rechazados.push(...inf.rechazados);
+      }
+      if (inf.fecha_ultima_sincronizacion) {
+        ultimaFecha = inf.fecha_ultima_sincronizacion;
+      }
+    } catch (e: any) {
+      fallidos.push({
+        alias: dst.alias,
+        motivo: e?.message || "No se pudo sincronizar este destino.",
+      });
+    }
+  }
+
+  return {
+    destinos_exitosos: exitosos,
+    destinos_fallidos: fallidos,
+    total_enviados: totalEnviados,
+    total_recibidos: totalRecibidos,
+    rechazados,
+    fecha: ultimaFecha,
   };
 }

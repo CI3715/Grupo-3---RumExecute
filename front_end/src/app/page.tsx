@@ -7,10 +7,12 @@ import ListaCuentas from "../components/ListaCuentas";
 import ModalNuevaCuenta from "../components/ModalNuevaCuenta";
 import DetalleCuenta from "../components/DetalleCuenta";
 import VistaPatrimonio from "../components/VistaPatrimonio";
+import VistaPresupuestos from "../components/VistaPresupuestos";
 import VistaTasas from "../components/VistaTasas";
 import VistaComunidad from "../components/VistaComunidad";
 import VistaRespaldo from "../components/VistaRespaldo";
 import ModalAuth from "../components/ModalAuth";
+import { useAuth } from "../context/AuthContext";
 
 import { useCuentas } from "../hooks/useCuentas";
 import {
@@ -31,28 +33,38 @@ import {
   consultarPatrimonio,
   crearMonedaPropia,
 } from "../services/tasasService";
-import {
-  DatosUsuario,
-  obtenerPerfil,
-  obtenerUsuarioCacheado,
-  cerrarSesion,
-  verificarEstadoServidor,
-} from "../services/authService";
+import { verificarEstadoServidor } from "../services/authService";
 import { sincronizarCambios } from "../services/syncService";
 import {
   obtenerConfiguracionSync,
-  sincronizarDispositivosAhora,
+  sincronizarTodosLosDestinos,
 } from "../services/respaldoService";
+import {
+  AvisoCrucePresupuesto,
+  evaluarAvisosCrucePresupuesto,
+  listarCategoriasArbol,
+  obtenerMesActualISO,
+} from "../services/presupuestosService";
+import { formatearMonto } from "../utils/formato";
 
 export default function HomePage() {
-  const [tabActivo, setTabActivo] = useState<"cuentas" | "patrimonio" | "tasas" | "comunidad" | "respaldo">("cuentas");
+  const [tabActivo, setTabActivo] = useState<"cuentas" | "patrimonio" | "presupuestos" | "tasas" | "comunidad" | "respaldo">("cuentas");
 
-  // Estado de Sesión y Autenticación (Entrega 5)
-  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
-  const [servidorOffline, setServidorOffline] = useState(false);
-  const [avisoSesion, setAvisoSesion] = useState<string | null>(null);
+  // Estado global de sesión y última exportación (useAuth)
+  const {
+    usuario,
+    setUsuario,
+    servidorOffline,
+    setServidorOffline,
+    avisoSesion,
+    setAvisoSesion,
+    cerrarSesion,
+  } = useAuth();
   const [modalAuth, setModalAuth] = useState(false);
   const [modoAuth, setModoAuth] = useState<"login" | "registro">("login");
+  const [sincronizandoGlobal, setSincronizandoGlobal] = useState(false);
+  const [avisoGlobal, setAvisoGlobal] = useState<{ tipo: "exito" | "error"; texto: string } | null>(null);
+  const [avisosPresupuesto, setAvisosPresupuesto] = useState<AvisoCrucePresupuesto[]>([]);
 
   // Hook desacoplado de cuentas, movimientos y categorías locales del dispositivo (INV-16 / RES-02)
   const {
@@ -143,7 +155,7 @@ export default function HomePage() {
     obtenerConfiguracionSync()
       .then((cfg) => {
         if (cfg?.configurado) {
-          return sincronizarDispositivosAhora().then(() => {
+          return sincronizarTodosLosDestinos().then(() => {
             cargarCuentasTauri();
             cargarCategoriasTauri();
             cargarMonedasYBase();
@@ -154,43 +166,92 @@ export default function HomePage() {
       .catch(() => {});
   }, [cargarCuentasTauri, cargarCategoriasTauri, cargarMonedasYBase, cargarTasas]);
 
-  // Verificación de conectividad y restauración inmediata de sesión al iniciar
+  // Sincronización automática inicial de grupos si hay sesión activa al abrir
   useEffect(() => {
-    let cancelado = false;
-    const cacheado = obtenerUsuarioCacheado();
-    if (cacheado) {
-      setUsuario(cacheado);
-    }
-
-    async function inicializar() {
-      const activo = await verificarEstadoServidor();
-      if (cancelado) return;
-      setServidorOffline(!activo);
-
-      try {
-        const perfil = await obtenerPerfil();
-        if (!cancelado) {
-          setUsuario(perfil);
-          if (perfil && activo) {
-            // Sección 2.4: Sincronizar automáticamente al abrir la aplicación con una sesión vigente
-            sincronizarCambios()
-              .then(() => cargarCuentasTauri())
-              .catch((e: any) => {
-                if (e?.message?.includes("venció")) {
-                  setUsuario(null);
-                }
-              });
-          }
-        }
-      } catch (err: any) {
-        if (!cancelado && err?.message?.includes("venció")) {
+    if (!usuario || servidorOffline) return;
+    sincronizarCambios()
+      .then(() => cargarCuentasTauri())
+      .catch((e: any) => {
+        if (e?.message?.includes("venció")) {
           setUsuario(null);
+        }
+      });
+  }, [usuario?.id, servidorOffline, cargarCuentasTauri, setUsuario]);
+
+  // Sincronización global: todos los destinos locales (carpetas/Git) + gastos compartidos de grupos
+  const handleSincronizacionGlobal = useCallback(async () => {
+    setSincronizandoGlobal(true);
+    setAvisoGlobal(null);
+    const partesResumen: string[] = [];
+    const errores: string[] = [];
+
+    try {
+      const resDestinos = await sincronizarTodosLosDestinos();
+      if (resDestinos.destinos_exitosos > 0) {
+        partesResumen.push(
+          `${resDestinos.destinos_exitosos} destino(s): ${resDestinos.total_enviados} enviados, ${resDestinos.total_recibidos} recibidos`
+        );
+      }
+      if (resDestinos.destinos_fallidos.length > 0) {
+        errores.push(
+          resDestinos.destinos_fallidos.map((f) => `${f.alias}: ${f.motivo}`).join(" · ")
+        );
+      }
+    } catch {}
+
+    if (usuario && !servidorOffline) {
+      try {
+        const resGrupos = await sincronizarCambios();
+        const cambiosGrupos =
+          resGrupos.operaciones_offline_despachadas + resGrupos.eventos_aplicados;
+        partesResumen.push(
+          cambiosGrupos > 0
+            ? `Grupos: ${cambiosGrupos} actualización(es)`
+            : "Grupos al día"
+        );
+      } catch (e: any) {
+        if (e?.message?.includes("venció")) {
+          setUsuario(null);
+          setAvisoSesion("Tu sesión venció, inicia sesión de nuevo");
+        } else {
+          errores.push(e?.message || "No se pudieron sincronizar los grupos.");
         }
       }
     }
-    inicializar();
-    return () => { cancelado = true; };
-  }, [cargarCuentasTauri]);
+
+    await Promise.all([
+      cargarCuentasTauri(),
+      cargarCategoriasTauri(),
+      cargarMonedasYBase(),
+      cargarTasas(),
+    ]);
+
+    if (errores.length > 0 && partesResumen.length === 0) {
+      setAvisoGlobal({ tipo: "error", texto: errores.join(" · ") });
+    } else if (partesResumen.length > 0) {
+      setAvisoGlobal({
+        tipo: "exito",
+        texto: `Sincronización global completada (${partesResumen.join(" · ")}).${
+          errores.length > 0 ? ` Avisos: ${errores.join(" · ")}` : ""
+        }`,
+      });
+    } else {
+      setAvisoGlobal({
+        tipo: "exito",
+        texto: "Todo está al día. Configura destinos en Respaldo o inicia sesión para sincronizar grupos.",
+      });
+    }
+    setSincronizandoGlobal(false);
+  }, [
+    usuario,
+    servidorOffline,
+    cargarCuentasTauri,
+    cargarCategoriasTauri,
+    cargarMonedasYBase,
+    cargarTasas,
+    setUsuario,
+    setAvisoSesion,
+  ]);
 
   // Verificación continua de conectividad y sincronización automática al reconectar o cada 5 minutos (Sección 2.4)
   useEffect(() => {
@@ -295,16 +356,91 @@ export default function HomePage() {
         }}
         onCerrarSesion={async () => {
           await cerrarSesion();
-          setUsuario(null);
           setTabActivo("cuentas");
           setVista("cuentas");
           setCuentaSeleccionadaId(null);
           setFiltroParHistorial(null);
         }}
         servidorOffline={servidorOffline}
+        onSincronizacionGlobal={handleSincronizacionGlobal}
+        sincronizandoGlobal={sincronizandoGlobal}
       />
 
       <main className="app-main">
+        {avisoGlobal && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "10px 16px",
+              marginBottom: "14px",
+              borderRadius: "10px",
+              fontSize: "13px",
+              fontWeight: 600,
+              backgroundColor: avisoGlobal.tipo === "exito" ? "#ECFDF5" : "#FEF2F2",
+              color: avisoGlobal.tipo === "exito" ? "#065F46" : "#991B1B",
+              border: `1px solid ${avisoGlobal.tipo === "exito" ? "#A7F3D0" : "#FCA5A5"}`,
+            }}
+          >
+            <span>{avisoGlobal.texto}</span>
+            <button
+              type="button"
+              onClick={() => setAvisoGlobal(null)}
+              style={{ background: "none", border: "none", fontWeight: 700, cursor: "pointer", color: "inherit" }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
+        {avisosPresupuesto.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              top: "78px",
+              right: "20px",
+              zIndex: 90,
+              width: "min(440px, calc(100vw - 32px))",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            {avisosPresupuesto.map((av, idx) => (
+              <div
+                key={`${av.categoria_ruta}-${av.estado}-${idx}`}
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  padding: "12px 16px",
+                  borderRadius: "12px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
+                  backgroundColor: av.estado === "excedido" ? "#FEF2F2" : "#FFFBEB",
+                  color: av.estado === "excedido" ? "#991B1B" : "#92400E",
+                  border: `1px solid ${av.estado === "excedido" ? "#FCA5A5" : "#FCD34D"}`,
+                }}
+              >
+                <span>
+                  {av.estado === "excedido"
+                    ? `Presupuesto excedido en ${av.categoria_ruta}: llevas ${formatearMonto(av.gastado, av.moneda)} de ${formatearMonto(av.limite, av.moneda)} (excedido por ${formatearMonto(av.monto_excedido, av.moneda)}).`
+                    : `Cerca del límite en ${av.categoria_ruta}: alcanzaste el ${av.porcentaje}% (${formatearMonto(av.gastado, av.moneda)} de ${formatearMonto(av.limite, av.moneda)}).`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAvisosPresupuesto((prev) => prev.filter((_, i) => i !== idx))}
+                  style={{ background: "none", border: "none", fontWeight: 700, cursor: "pointer", color: "inherit", flexShrink: 0 }}
+                  title="Cerrar aviso"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         {/* Aviso no bloqueante de sesión vencida o servidor desconectado (RNF-17) */}
         {(avisoSesion || servidorOffline) && (
           <div
@@ -404,6 +540,7 @@ export default function HomePage() {
                 cuenta={cuentaActivaDetalle}
                 categoriasGasto={categoriasGasto}
                 categoriasIngreso={categoriasIngreso}
+                movimientosPorCuenta={movimientosPorCuenta}
                 onCrearCategoria={handleCrearCategoria}
                 onVolver={() => {
                   setVista("cuentas");
@@ -413,7 +550,43 @@ export default function HomePage() {
                 }}
                 onRegistrarMovimiento={async (m) => {
                   const ok = await handleRegistrarMovimiento(m);
-                  if (ok && cuentaActivaDetalle) abrirDetalleCuenta(cuentaActivaDetalle.id);
+                  if (ok && cuentaActivaDetalle) {
+                    abrirDetalleCuenta(cuentaActivaDetalle.id);
+                    if (m.tipo === "gasto") {
+                      const mesMov = (m.fecha || "").slice(0, 7) || obtenerMesActualISO();
+                      const montoNum = parseFloat(m.monto.replace(",", ".")) || 0;
+                      const movSimulado = {
+                        id: `tmp-${Date.now()}`,
+                        id_cuenta: m.id_cuenta,
+                        tipo: "gasto" as const,
+                        monto_num: montoNum,
+                        monto_formateado: m.monto,
+                        fecha: m.fecha,
+                        categoria: m.categoria,
+                        nota: m.nota,
+                        estado: "vigente" as const,
+                      };
+                      const movsConNuevo = {
+                        ...movimientosPorCuenta,
+                        [m.id_cuenta]: [movSimulado, ...(movimientosPorCuenta[m.id_cuenta] || [])],
+                      };
+                      listarCategoriasArbol(categoriasGasto, categoriasIngreso)
+                        .then((arbol) => {
+                          const nuevosAvisos = evaluarAvisosCrucePresupuesto({
+                            mes: mesMov,
+                            monedaBase: monedaBaseActual,
+                            cuentas,
+                            movimientosPorCuenta: movsConNuevo,
+                            tasas: tasasHistorial,
+                            arbol,
+                          });
+                          if (nuevosAvisos.length > 0) {
+                            setAvisosPresupuesto((prev) => [...nuevosAvisos, ...prev]);
+                          }
+                        })
+                        .catch(() => {});
+                    }
+                  }
                   return ok;
                 }}
                 onCorregirMovimiento={handleCorregirMovimiento}
@@ -444,6 +617,21 @@ export default function HomePage() {
               Cargando valuación de patrimonio...
             </div>
           )
+        )}
+
+        {/* TAB 2B: PRESUPUESTOS, INFORMES Y CATEGORÍAS (ENTREGA 9) */}
+        {tabActivo === "presupuestos" && (
+          <VistaPresupuestos
+            monedaBase={monedaBaseActual}
+            cuentas={cuentas}
+            movimientosPorCuenta={movimientosPorCuenta}
+            tasas={tasasHistorial}
+            categoriasGasto={categoriasGasto}
+            categoriasIngreso={categoriasIngreso}
+            onCategoriasActualizadas={async () => {
+              await cargarCategoriasTauri();
+            }}
+          />
         )}
 
         {/* TAB 3: TASAS DE CAMBIO E HISTORIAL */}

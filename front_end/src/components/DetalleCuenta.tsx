@@ -30,6 +30,7 @@ interface DetalleCuentaProps {
   onVolver: () => void;
   categoriasGasto?: string[];
   categoriasIngreso?: string[];
+  movimientosPorCuenta?: Record<string, MovimientoItem[]>;
   onCrearCategoria?: (entrada: { nombre: string; tipo: "gasto" | "ingreso" }) => Promise<boolean>;
   onRegistrarMovimiento: (entrada: EntradaMovimientoForm) => Promise<boolean>;
   onCorregirMovimiento: (entrada: EntradaCorreccionForm) => Promise<boolean>;
@@ -46,6 +47,7 @@ export default function DetalleCuenta({
   onVolver,
   categoriasGasto,
   categoriasIngreso,
+  movimientosPorCuenta = {},
   onCrearCategoria,
   onRegistrarMovimiento,
   onCorregirMovimiento,
@@ -350,6 +352,7 @@ export default function DetalleCuenta({
         tipoInicial={tipoMovimientoInicial}
         categoriasGasto={categoriasGasto}
         categoriasIngreso={categoriasIngreso}
+        movimientosPorCuenta={movimientosPorCuenta}
         onCrearCategoria={onCrearCategoria}
         onSubmit={onRegistrarMovimiento}
       />
