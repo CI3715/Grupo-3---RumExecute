@@ -394,7 +394,8 @@ pub fn crear_subcategoria(
 
 #[tauri::command]
 pub fn renombrar_categoria(
-    entrada: EntradaRenombrarCategoria,
+    id_categoria: String,
+    nuevo_nombre: String,
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
 ) -> Result<Categoria, ErrorComando> {
     let mut repo = repositorio
@@ -403,13 +404,21 @@ pub fn renombrar_categoria(
 
     let mut ids = GeneradorIdUuid;
 
-    ejecutar_renombrar_categoria(&mut *repo, &RelojSistema, &mut ids, entrada)
-        .map_err(error_gestion_categoria)
+    ejecutar_renombrar_categoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaRenombrarCategoria { 
+            id_categoria,
+            nuevo_nombre
+        },
+    )
+    .map_err(error_gestion_categoria)
 }
 
 #[tauri::command]
 pub fn archivar_categoria(
-    entrada: EntradaArchivarCategoria,
+    id_categoria: String,
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
 ) -> Result<(), ErrorComando> {
     let mut repo = repositorio
@@ -418,13 +427,18 @@ pub fn archivar_categoria(
 
     let mut ids = GeneradorIdUuid;
 
-    ejecutar_archivar_categoria(&mut *repo, &RelojSistema, &mut ids, entrada)
-        .map_err(error_gestion_categoria)
+    ejecutar_archivar_categoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaArchivarCategoria { id_categoria },
+    )
+    .map_err(error_gestion_categoria)
 }
 
 #[tauri::command]
 pub fn eliminar_categoria(
-    entrada: EntradaEliminarCategoria,
+    id_categoria: String,
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
 ) -> Result<(), ErrorComando> {
     let mut repo = repositorio
@@ -433,8 +447,13 @@ pub fn eliminar_categoria(
 
     let mut ids = GeneradorIdUuid;
 
-    ejecutar_eliminar_categoria(&mut *repo, &RelojSistema, &mut ids, entrada)
-        .map_err(error_gestion_categoria)
+    ejecutar_eliminar_categoria(
+        &mut *repo,
+        &RelojSistema,
+        &mut ids,
+        EntradaEliminarCategoria { id_categoria },
+    )
+    .map_err(error_gestion_categoria)
 }
 
 #[tauri::command]
@@ -459,7 +478,8 @@ pub fn definir_presupuesto(
 
 #[tauri::command]
 pub fn quitar_presupuesto(
-    entrada: EntradaQuitarPresupuesto,
+    id_categoria: String,
+    mes_desde: String,
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
 ) -> Result<(), ErrorComando> {
     let mut repo = repositorio
@@ -472,7 +492,10 @@ pub fn quitar_presupuesto(
         &mut *repo,
         &RelojSistema,
         &mut ids,
-        entrada,
+        EntradaQuitarPresupuesto {
+            id_categoria,
+            mes_inicio: Some(mes_desde),
+        },
     )
     .map_err(error_presupuesto)
 }
@@ -520,17 +543,20 @@ pub fn consultar_gasto_por_categoria(
 
 #[tauri::command]
 pub fn sugerir_categoria(
-    entrada: EntradaSugerirCategoria,
+    texto: String,
     repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
 ) -> Result<Option<SugerenciaCategoria>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder al libro local: {e}"))?;
 
-    ejecutar_sugerir_categoria(&*repo, entrada)
-        .map_err(|error| match error {
-            ErrorSugerirCategoria::Repositorio(error) => error.0,
-        })
+    ejecutar_sugerir_categoria(
+        &*repo,
+        EntradaSugerirCategoria { texto },
+    )
+    .map_err(|error| match error {
+        ErrorSugerirCategoria::Repositorio(error) => error.0,
+    })
 }
 
 // --- Comandos de Autenticación y Sesión ---
