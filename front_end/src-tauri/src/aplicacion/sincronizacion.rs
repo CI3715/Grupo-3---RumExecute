@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rust_decimal::Decimal;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc, Datelike};
 
 use crate::aplicacion::puertos::sincronizacion::{
     DocumentoLibro, ErrorFormatoLibro, VERSION_FORMATO_LIBRO,
@@ -15,6 +15,10 @@ use crate::dominio::moneda::{CatalogoMonedas, CodigoMoneda, Moneda};
 use crate::dominio::monto::Monto;
 use crate::dominio::movimiento::{validar_fecha_no_futura, TipoMovimiento};
 use crate::dominio::tasa_cambio::{ParMonedas, TasaCambio};
+use crate::dominio::presupuesto::{
+    validar_monto_limite,
+    validar_umbral,
+};
 
 pub(crate) fn validar_documento(
     documento: &DocumentoLibro,
@@ -168,14 +172,69 @@ fn validar_evento(
     }
 
     match evento {
-        EventoLibro::CuentaCreada { .. }
-        | EventoLibro::CategoriaCreada { .. }
-        // TODO [E9-M3]
-        | EventoLibro::CategoriaRenombrada { .. }
-        | EventoLibro::CategoriaArchivada { .. }
-        | EventoLibro::CategoriaEliminada { .. } => {}
-        | EventoLibro::PresupuestoDefinido { .. }
-        | EventoLibro::PresupuestoEliminado { .. } => {}
+        EventoLibro::CuentaCreada { .. } => {}
+
+        EventoLibro::CategoriaCreada { datos, .. } => {
+            let categoria = Categoria::nueva(
+                datos.id_categoria.clone(),
+                datos.nombre.clone(),
+                datos.tipo,
+            )
+            .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)?;
+        
+            if categoria.id != datos.id_categoria
+                || categoria.nombre != datos.nombre
+                || datos.id_padre.as_ref().is_some_and(|id| {
+                    id.trim().is_empty() || id == &datos.id_categoria
+                })
+            {
+                return Err(ErrorFormatoLibro::ArchivoMalformado);
+            }
+        }
+
+        EventoLibro::CategoriaRenombrada { datos, .. } => {
+            if datos.id_categoria.trim().is_empty()
+                || Categoria::nueva(
+                    datos.id_categoria.clone(),
+                    datos.nombre_nuevo.clone(),
+                    TipoCategoria::Gasto,
+                )
+                .is_err()
+                || datos.nombre_nuevo.trim() != datos.nombre_nuevo
+            {
+                return Err(ErrorFormatoLibro::ArchivoMalformado);
+            }
+        }
+
+        EventoLibro::CategoriaArchivada { datos, .. } => {
+            if datos.id_categoria.trim().is_empty() {
+                return Err(ErrorFormatoLibro::ArchivoMalformado);
+            }
+        }
+
+        EventoLibro::CategoriaEliminada { datos, .. } => {
+            if datos.id_categoria.trim().is_empty() {
+                return Err(ErrorFormatoLibro::ArchivoMalformado);
+            }
+        }
+
+        EventoLibro::PresupuestoDefinido { datos, .. } => {
+            if datos.id_categoria.trim().is_empty()
+                || validar_monto_limite(datos.monto_limite).is_err()
+                || validar_umbral(datos.umbral_porcentaje).is_err()
+                || datos.mes_inicio.day() != 1
+            {
+                return Err(ErrorFormatoLibro::ArchivoMalformado);
+            }
+        }
+
+        EventoLibro::PresupuestoEliminado { datos, .. } => {
+            if datos.id_categoria.trim().is_empty()
+                || datos.mes_inicio.day() != 1
+            {
+                return Err(ErrorFormatoLibro::ArchivoMalformado);
+            }
+        }
         EventoLibro::MovimientoRegistrado {
             momento_registro,
             datos,
