@@ -22,6 +22,7 @@ use crate::infraestructura::sistema::{GeneradorIdUuid, RelojSistema};
 use crate::infraestructura::sqlite_repo::{
     DestinoSincronizacion, RepositorioLibroSqlite, TipoDestinoSincronizacion,
 };
+use crate::infraestructura::gestor_libros::EstadoLibros;
 use crate::infraestructura::transporte_carpeta::TransporteCarpeta;
 use crate::infraestructura::transporte_git::TransporteGit;
 
@@ -53,11 +54,13 @@ pub fn exportar_copia_seguridad(
     ruta: String,
     frase_paso: Option<String>,
     confirmacion_frase_paso: Option<String>,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoExportacionDto, String> {
-    let repositorio = repositorio
+    let estado = repositorio
         .lock()
-        .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+    let repositorio = estado.repositorio()?;
+
     let salida = exportar_libro(
         &*repositorio,
         &RelojSistema,
@@ -80,15 +83,16 @@ pub fn exportar_copia_seguridad(
 pub fn importar_copia_seguridad(
     ruta: String,
     frase_paso: Option<String>,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<ResultadoImportacionDto, String> {
     let contenido = fs::read(&ruta)
         .map_err(|_| "No se pudo leer el archivo de copia de seguridad.".to_string())?;
-    let mut repositorio = repositorio
+    let mut estado = repositorio
         .lock()
-        .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+    let repositorio = estado.repositorio_mut()?;
     let resultado = importar_copia(
-        &mut *repositorio,
+        repositorio,
         &SerializadorTextoLibro,
         &CifradorArgon2XChaCha20,
         &contenido,
@@ -100,11 +104,13 @@ pub fn importar_copia_seguridad(
 
 #[tauri::command]
 pub fn obtener_configuracion_sincronizacion(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<crate::infraestructura::sqlite_repo::EstadoSincronizacionPersonal, String> {
-    let repositorio = repositorio
+    let estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+    let repositorio = estado.repositorio()?;
+
     repositorio
         .estado_sincronizacion_personal()
         .map_err(|_| "No se pudo leer la configuración de sincronización.".to_string())
@@ -114,7 +120,7 @@ pub fn obtener_configuracion_sincronizacion(
 pub fn configurar_destino_sincronizacion(
     tipo: Option<String>,
     ubicacion: Option<String>,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<(), String> {
     let destino = match (tipo, ubicacion) {
         (None, None) => None,
@@ -147,9 +153,11 @@ pub fn configurar_destino_sincronizacion(
         _ => return Err("Tipo y ubicación deben configurarse o borrarse juntos.".to_string()),
     };
 
-    let mut repositorio = repositorio
+    let mut estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+    let repositorio = estado.repositorio_mut()?;
+
     repositorio
         .configurar_destino_sincronizacion(destino.as_ref())
         .map_err(|_| "No se pudo guardar la configuración de sincronización.".to_string())
@@ -179,11 +187,16 @@ pub fn actualizar_credenciales_git(usuario: String, token: String) -> Result<(),
 #[tauri::command]
 pub fn sincronizar_libro_personal(
     app: AppHandle,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
 ) -> Result<InformeSincronizacion, String> {
-    let mut repositorio = repositorio
+    let mut gestor = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+
+    let perfil = gestor.perfil_activo().unwrap_or("local").to_string();
+
+    let repositorio = gestor.repositorio_mut()?;
+
     let estado = repositorio
         .estado_sincronizacion_personal()
         .map_err(|_| "No se pudo leer la configuración de sincronización.".to_string())?;
@@ -196,7 +209,7 @@ pub fn sincronizar_libro_personal(
         TipoDestinoSincronizacion::Carpeta => {
             let mut transporte = TransporteCarpeta::nuevo(PathBuf::from(destino.ubicacion));
             ejecutar_sincronizacion(
-                &mut repositorio,
+                repositorio,
                 &mut transporte,
                 &secretos,
                 &estado.dispositivo_id,
@@ -211,11 +224,13 @@ pub fn sincronizar_libro_personal(
             })?;
             let mut transporte = TransporteGit::nuevo(
                 destino.ubicacion,
-                directorio_app.join("sincronizacion_git"),
+                directorio_app
+                    .join("sincronizacion_git")
+                    .join(&perfil),
                 credenciales,
             );
             ejecutar_sincronizacion(
-                &mut repositorio,
+                repositorio,
                 &mut transporte,
                 &secretos,
                 &estado.dispositivo_id,
