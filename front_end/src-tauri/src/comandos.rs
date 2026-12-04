@@ -67,10 +67,14 @@ pub enum ErrorComando {
 #[tauri::command]
 pub fn listar_monedas(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Vec<Moneda>, String> {
     let repositorio = repositorio
         .lock()
         .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+
+    repositorio.verificar_generacion(generacion_libro)?;
+
     let repositorio = repositorio.repositorio()?;
 
     ejecutar_listar_monedas::listar_monedas_registradas(&*repositorio).map_err(
@@ -187,10 +191,16 @@ pub fn eliminar_tasa(
 pub fn listar_historial_tasas(
     entrada: ListarHistorialTasasEntrada,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Vec<TasaCambioDto>, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     ejecutar_listar_historial_tasas(&*repositorio, entrada).map_err(|error| match error {
@@ -203,10 +213,16 @@ pub fn listar_historial_tasas(
 pub fn consultar_patrimonio(
     fecha_consulta: Option<String>,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<PatrimonioDto, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     let entrada = ConsultarPatrimonioEntrada { fecha_consulta };
@@ -221,10 +237,14 @@ pub fn consultar_patrimonio(
 #[tauri::command]
 pub fn listar_cuentas(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<ResumenCuentas, String> {
     let repositorio = repositorio
         .lock()
         .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+
+    repositorio.verificar_generacion(generacion_libro)?;
+
     let repositorio = repositorio.repositorio()?;
 
     ejecutar_listar_cuentas(&*repositorio).map_err(|error| match error {
@@ -312,10 +332,16 @@ pub fn corregir_movimiento(
 pub fn obtener_detalle_cuenta(
     id_cuenta: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<DetalleCuenta, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
     let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     ejecutar_obtener_detalle_cuenta(&*repositorio, &id_cuenta).map_err(|error| match error {
@@ -352,10 +378,14 @@ pub fn crear_categoria(
 #[tauri::command]
 pub fn listar_categorias(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Vec<Categoria>, String> {
     let repositorio = repositorio
         .lock()
         .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+
+    repositorio.verificar_generacion(generacion_libro)?;
+
     let repositorio = repositorio.repositorio()?;
 
     ejecutar_listar_categorias(&*repositorio).map_err(|error| match error {
@@ -716,17 +746,21 @@ pub fn encolar_gasto_offline(
 
     let repo = repo.repositorio_mut()?;
     repo.encolar_gasto_offline(&op).map_err(|e| e.0)?;
-    
+
     Ok(op)
 }
 
 #[tauri::command]
 pub fn listar_cola_offline(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Vec<crate::infraestructura::sqlite_repo::OperacionGastoOffline>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+    repo.verificar_generacion(generacion_libro)?;
+
     let repo = repo.repositorio()?;
     repo.listar_cola_offline().map_err(|e| e.0)
 }
@@ -734,10 +768,14 @@ pub fn listar_cola_offline(
 #[tauri::command]
 pub fn listar_partes_pendientes(
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Vec<crate::infraestructura::sqlite_repo::PartePendienteLocal>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+    repo.verificar_generacion(generacion_libro)?;
+
     let repo = repo.repositorio()?;
     repo.listar_partes_pendientes().map_err(|e| e.0)
 }
@@ -746,10 +784,14 @@ pub fn listar_partes_pendientes(
 pub fn obtener_cuenta_grupo(
     grupo_id: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<Option<crate::infraestructura::sqlite_repo::CuentaPorGrupo>, String> {
     let repo = repositorio
         .lock()
         .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
+
+    repo.verificar_generacion(generacion_libro)?;
+
     let repo = repo.repositorio()?;
     repo.obtener_cuenta_grupo(&grupo_id).map_err(|e| e.0)
 }
