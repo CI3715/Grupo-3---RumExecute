@@ -79,6 +79,16 @@ export interface SugerenciaCategoriaResultado {
   motivo: string;
 }
 
+interface PresupuestoRust {
+  id_categoria: string;
+  monto_limite: {
+    cantidad: string | number;
+    moneda: string;
+  };
+  umbral_porcentaje: number;
+  mes_inicio: string;
+}
+
 const STORAGE_KEY_CATS_ARBOL = "cuentas_claras_e9_categorias_arbol_v1";
 const STORAGE_KEY_PRESUPUESTOS = "cuentas_claras_e9_presupuestos_v1";
 const STORAGE_KEY_CATEGORIA_GRUPO = "cuentas_claras_e9_categoria_grupo_v1";
@@ -558,6 +568,36 @@ export async function definirPresupuestoMensual(entrada: {
     throw new Error("El umbral de aviso debe estar entre 1% y 99%.");
   }
 
+  const mesInicio = entrada.mes_inicio || obtenerMesActualISO();
+
+  if (enTauri()) {
+    try {
+      const presupuesto = await invoke<PresupuestoRust>("definir_presupuesto", {
+        entrada: {
+          id_categoria: entrada.id_categoria,
+          monto_limite: entrada.monto_limite.toFixed(2),
+          umbral_porcentaje: entrada.umbral_porcentaje,
+          mes_inicio: mesInicio,
+        },
+      });
+
+      return {
+        id: `${presupuesto.id_categoria}:${presupuesto.mes_inicio}`,
+        id_categoria: presupuesto.id_categoria,
+        monto_limite: Number(presupuesto.monto_limite.cantidad),
+        moneda_base: presupuesto.monto_limite.moneda,
+        umbral_porcentaje: presupuesto.umbral_porcentaje,
+        mes_inicio: presupuesto.mes_inicio.slice(0, 7),
+        mes_fin: null,
+      };
+    } catch (e: any) {
+      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
+      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
+        throw new Error(msg);
+      }
+    }
+  }
+
   const arbol = leerCategoriasLocales();
   const cat = arbol.find((c) => c.id === entrada.id_categoria);
   if (!cat) {
@@ -568,26 +608,6 @@ export async function definirPresupuestoMensual(entrada: {
   }
   if (cat.archivada) {
     throw new Error("No se puede definir un presupuesto sobre una categoría archivada.");
-  }
-
-  const mesInicio = entrada.mes_inicio || obtenerMesActualISO();
-
-  if (enTauri()) {
-    try {
-      return await invoke<PresupuestoMensualItem>("definir_presupuesto", {
-        entrada: {
-          id_categoria: entrada.id_categoria,
-          monto_limite: entrada.monto_limite.toFixed(2),
-          umbral_porcentaje: entrada.umbral_porcentaje,
-          mes_inicio: mesInicio,
-        },
-      });
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
-    }
   }
 
   const lista = leerPresupuestosLocales().map((p) => {
@@ -618,13 +638,15 @@ export async function quitarPresupuestoMensual(idCategoria: string, mesDesde?: s
   const mes = mesDesde || obtenerMesActualISO();
   if (enTauri()) {
     try {
-      await invoke("quitar_presupuesto", { idCategoria, mesDesde: mes });
+      await invoke("quitar_presupuesto", {
+        idCategoria,
+        mesDesde: mes,
+      });
       return;
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+    } catch (e) {
+      throw new Error(
+        typeof e === "string" ? e : JSON.stringify(e)
+      );
     }
   }
 
