@@ -229,9 +229,8 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
       const msg = err?.message || "Frase de paso incorrecta o archivo dañado.";
       if (msg.toLowerCase().includes("frase")) {
         setErrorFraseImportar(msg);
-      } else {
-        setAviso({ tipo: "error", texto: msg });
       }
+      setAviso({ tipo: "error", texto: msg });
     } finally {
       setImportando(false);
     }
