@@ -294,13 +294,17 @@ export async function listarCategoriasArbol(
   categoriasIngresoPlanas: string[] = []
 ): Promise<CategoriaNodo[]> {
   if (enTauri()) {
-    try {
-      const res = await invoke<any>("listar_categorias_arbol");
-      const plano = aplanarArbolCategoriasTauri(res);
-      if (plano.length > 0) return plano;
-    } catch {}
+    const respuesta = await invoke<any>(
+      "listar_categorias_arbol"
+    );
+
+    return aplanarArbolCategoriasTauri(respuesta);
   }
-  return leerCategoriasLocales(categoriasGastoPlanas, categoriasIngresoPlanas);
+
+  return leerCategoriasLocales(
+    categoriasGastoPlanas,
+    categoriasIngresoPlanas
+  );
 }
 
 export function formatearRutaCategoria(idCategoria: string, arbol: CategoriaNodo[]): string {
@@ -323,20 +327,30 @@ export async function crearCategoriaOSubcategoria(entrada: {
 
   if (enTauri()) {
     try {
-      return await invoke<CategoriaNodo>("crear_subcategoria", {
+      if (entrada.id_padre) {
+        // Subcategoría: hereda el tipo de la categoría padre.
+        return await invoke<CategoriaNodo>("crear_subcategoria", {
+          entrada: {
+            nombre: nombreLimpio,
+            id_padre: entrada.id_padre,
+          },
+        });
+      }
+
+      // Categoría principal.
+      return await invoke<CategoriaNodo>("crear_categoria", {
         entrada: {
           nombre: nombreLimpio,
           tipo: entrada.tipo,
-          id_padre: entrada.id_padre || null,
         },
       });
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e?.mensaje || e?.message || "";
-      if (msg && !msg.toLowerCase().includes("not found") && !msg.toLowerCase().includes("unknown command")) {
-        throw new Error(msg);
-      }
+    } catch (e) {
+      throw new Error(
+        typeof e === "string" ? e : JSON.stringify(e)
+      );
     }
   }
+
 
   const lista = leerCategoriasLocales();
   let tipoFinal = entrada.tipo;
