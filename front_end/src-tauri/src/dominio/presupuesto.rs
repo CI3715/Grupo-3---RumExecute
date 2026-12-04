@@ -4,24 +4,28 @@ use serde::{Deserialize, Serialize};
 
 use super::categoria::{Categoria, TipoCategoria};
 use super::errores::ErrorDominio;
+use super::monto::Monto;
 
 /// Umbral de aviso por defecto cuando el usuario no indica uno (RF-PRE-01).
 pub const UMBRAL_POR_DEFECTO: u8 = 80;
 
 /// Estado exacto de consumo de un presupuesto mensual (RF-PRE-02, INV-03).
+/// El monto excedido lleva su moneda (INV-01).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "estado", rename_all = "snake_case")]
 pub enum EstadoPresupuesto {
     EnOrden,
     CercaDelLimite,
-    Excedido { monto_excedido: Decimal },
+    Excedido { monto_excedido: Monto },
 }
 
-/// Presupuesto mensual definido sobre una categoría o subcategoría de gasto.
+/// Presupuesto mensual sobre una categoría o subcategoría de gasto.
+/// El límite es un `Monto`: conserva la moneda en que se definió aunque
+/// después cambie la moneda base (RF-CAM-02).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresupuestoMensual {
     pub id_categoria: String,
-    pub monto_limite: Decimal,
+    pub monto_limite: Monto,
     pub umbral_porcentaje: u8,
     /// Primer día del mes calendario desde el cual rige este presupuesto.
     pub mes_inicio: NaiveDate,
@@ -32,7 +36,7 @@ impl PresupuestoMensual {
     /// Si `umbral_porcentaje` es `None`, usa `UMBRAL_POR_DEFECTO` (80).
     pub fn nuevo(
         categoria: &Categoria,
-        monto_limite: Decimal,
+        monto_limite: Monto,
         umbral_porcentaje: Option<u8>,
         mes_inicio: NaiveDate,
     ) -> Result<Self, ErrorDominio> {
@@ -57,8 +61,9 @@ impl PresupuestoMensual {
         })
     }
 
-    /// Evalúa el estado exacto del presupuesto dado un monto `gastado` en moneda base.
-    pub fn evaluar_estado(&self, gastado: Decimal) -> EstadoPresupuesto {
+    /// Evalúa el estado dado lo `gastado`. El gasto debe venir ya valorado
+    /// en la moneda del límite; si no, se rechaza (nunca se comparan monedas distintas).
+    pub fn evaluar_estado(&self, gastado: Monto) -> Result<EstadoPresupuesto, ErrorDominio> {
         evaluar_estado_presupuesto(gastado, self.monto_limite, self.umbral_porcentaje)
     }
 
@@ -68,8 +73,8 @@ impl PresupuestoMensual {
     }
 }
 
-pub fn validar_monto_limite(monto_limite: Decimal) -> Result<(), ErrorDominio> {
-    if monto_limite <= Decimal::ZERO {
+pub fn validar_monto_limite(monto_limite: Monto) -> Result<(), ErrorDominio> {
+    if monto_limite.cantidad <= Decimal::ZERO {
         return Err(ErrorDominio::new(
             "monto_limite",
             "El monto límite del presupuesto debe ser mayor a cero.",
@@ -88,29 +93,46 @@ pub fn validar_umbral(umbral_porcentaje: u8) -> Result<(), ErrorDominio> {
     Ok(())
 }
 
-/// Compara `gastado` contra `umbral` y `monto_limite` con aritmética decimal exacta (INV-03).
+/// Compara `gastado` contra el umbral y el límite con decimales exactos (INV-03).
+/// Rechaza monedas distintas en lugar de convertir en silencio (INV-02).
 pub fn evaluar_estado_presupuesto(
-    gastado: Decimal,
-    monto_limite: Decimal,
+    gastado: Monto,
+    monto_limite: Monto,
     umbral_porcentaje: u8,
-) -> EstadoPresupuesto {
-    if gastado > monto_limite {
-        return EstadoPresupuesto::Excedido {
-            monto_excedido: gastado - monto_limite,
-        };
+) -> Result<EstadoPresupuesto, ErrorDominio> {
+    if gastado.moneda != monto_limite.moneda {
+        return Err(ErrorDominio::new(
+            "moneda",
+            format!(
+                "El gasto está en {} y el límite en {}; falta convertir el gasto a la moneda del límite.",
+                gastado.moneda.as_str(),
+                monto_limite.moneda.as_str()
+            ),
+        ));
     }
 
-    let monto_umbral = (monto_limite * Decimal::from(umbral_porcentaje)) / Decimal::from(100);
-    if gastado >= monto_umbral {
-        EstadoPresupuesto::CercaDelLimite
+    if gastado.cantidad > monto_limite.cantidad {
+        return Ok(EstadoPresupuesto::Excedido {
+            monto_excedido: Monto::new(
+                gastado.cantidad - monto_limite.cantidad,
+                monto_limite.moneda,
+            ),
+        });
+    }
+
+    let monto_umbral =
+        (monto_limite.cantidad * Decimal::from(umbral_porcentaje)) / Decimal::from(100);
+    if gastado.cantidad >= monto_umbral {
+        Ok(EstadoPresupuesto::CercaDelLimite)
     } else {
-        EstadoPresupuesto::EnOrden
+        Ok(EstadoPresupuesto::EnOrden)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dominio::moneda::CodigoMoneda;
 
     fn cat_gasto() -> Categoria {
         Categoria::nueva("alimentacion", "Alimentación", TipoCategoria::Gasto).unwrap()
@@ -124,15 +146,19 @@ mod tests {
         NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
     }
 
+    /// Monto en VES a partir de céntimos: ves(10000) = 100,00 Bs.
+    fn ves(centimos: i64) -> Monto {
+        Monto::new(Decimal::new(centimos, 2), CodigoMoneda::VES)
+    }
+
+    fn usd(centimos: i64) -> Monto {
+        Monto::new(Decimal::new(centimos, 2), CodigoMoneda::USD)
+    }
+
     #[test]
     fn presupuesto_valido_usa_umbral_80_por_defecto() {
-        let p = PresupuestoMensual::nuevo(
-            &cat_gasto(),
-            Decimal::new(50000, 2),
-            None,
-            fecha(2026, 12, 15),
-        )
-        .unwrap();
+        let p =
+            PresupuestoMensual::nuevo(&cat_gasto(), ves(50000), None, fecha(2026, 12, 15)).unwrap();
         assert_eq!(p.umbral_porcentaje, 80);
         assert_eq!(p.id_categoria, "alimentacion");
         assert_eq!(p.mes_inicio, fecha(2026, 12, 1));
@@ -144,23 +170,17 @@ mod tests {
 
     #[test]
     fn rechaza_categoria_de_ingreso() {
-        let err = PresupuestoMensual::nuevo(
-            &cat_ingreso(),
-            Decimal::new(100, 0),
-            None,
-            fecha(2026, 12, 1),
-        )
-        .unwrap_err();
+        let err = PresupuestoMensual::nuevo(&cat_ingreso(), ves(10000), None, fecha(2026, 12, 1))
+            .unwrap_err();
         assert_eq!(err.campo, "categoria");
         assert!(!err.mensaje.contains("INV-") && !err.mensaje.contains("RF-"));
     }
 
     #[test]
     fn rechaza_limite_cero_o_negativo_indicando_campo() {
-        for limite in [Decimal::ZERO, Decimal::new(-10, 0)] {
-            let err =
-                PresupuestoMensual::nuevo(&cat_gasto(), limite, None, fecha(2026, 12, 1))
-                    .unwrap_err();
+        for limite in [ves(0), ves(-1000)] {
+            let err = PresupuestoMensual::nuevo(&cat_gasto(), limite, None, fecha(2026, 12, 1))
+                .unwrap_err();
             assert_eq!(err.campo, "monto_limite");
         }
     }
@@ -170,7 +190,7 @@ mod tests {
         for umbral in [0, 100, 255] {
             let err = PresupuestoMensual::nuevo(
                 &cat_gasto(),
-                Decimal::new(100, 0),
+                ves(10000),
                 Some(umbral),
                 fecha(2026, 12, 1),
             )
@@ -181,34 +201,57 @@ mod tests {
 
     #[test]
     fn evalua_estados_exactos_con_decimal() {
-        let p = PresupuestoMensual::nuevo(
-            &cat_gasto(),
-            Decimal::new(100, 0),
-            Some(80),
-            fecha(2026, 12, 1),
-        )
-        .unwrap();
+        let p = PresupuestoMensual::nuevo(&cat_gasto(), ves(10000), Some(80), fecha(2026, 12, 1))
+            .unwrap();
 
-        // < 80 -> EnOrden (incluye 79.99)
+        // < 80 -> EnOrden (incluye 79,99)
         assert_eq!(
-            p.evaluar_estado(Decimal::new(7999, 2)),
+            p.evaluar_estado(ves(7999)).unwrap(),
             EstadoPresupuesto::EnOrden
         );
-        // >= 80 y <= 100 -> CercaDelLimite (incluye bordes exactos 80.00 y 100.00)
+        // bordes exactos 80,00 y 100,00 -> CercaDelLimite
         assert_eq!(
-            p.evaluar_estado(Decimal::new(8000, 2)),
+            p.evaluar_estado(ves(8000)).unwrap(),
             EstadoPresupuesto::CercaDelLimite
         );
         assert_eq!(
-            p.evaluar_estado(Decimal::new(10000, 2)),
+            p.evaluar_estado(ves(10000)).unwrap(),
             EstadoPresupuesto::CercaDelLimite
         );
-        // > 100 -> Excedido con diferencia exacta (100.01 -> excedido 0.01)
+        // 100,01 -> Excedido por 0,01 en la moneda del límite
         assert_eq!(
-            p.evaluar_estado(Decimal::new(10001, 2)),
+            p.evaluar_estado(ves(10001)).unwrap(),
             EstadoPresupuesto::Excedido {
-                monto_excedido: Decimal::new(1, 2)
+                monto_excedido: ves(1)
             }
         );
+    }
+
+    #[test]
+    fn el_presupuesto_conserva_la_moneda_en_que_se_definio() {
+        let p =
+            PresupuestoMensual::nuevo(&cat_gasto(), usd(5000), None, fecha(2026, 12, 1)).unwrap();
+        assert_eq!(p.monto_limite.moneda, CodigoMoneda::USD);
+        assert_eq!(p.monto_limite.cantidad, Decimal::new(5000, 2));
+    }
+
+    #[test]
+    fn gasto_en_otra_moneda_es_rechazado_sin_convertir() {
+        let p =
+            PresupuestoMensual::nuevo(&cat_gasto(), usd(5000), None, fecha(2026, 12, 1)).unwrap();
+        let err = p.evaluar_estado(ves(5000)).unwrap_err();
+        assert_eq!(err.campo, "moneda");
+        assert!(err.mensaje.contains("USD") && err.mensaje.contains("VES"));
+        assert!(!err.mensaje.contains("INV-") && !err.mensaje.contains("RF-"));
+    }
+
+    #[test]
+    fn presupuestos_de_distintos_meses_conservan_cada_uno_su_moneda() {
+        let antes = PresupuestoMensual::nuevo(&cat_gasto(), ves(6000000), None, fecha(2026, 11, 1))
+            .unwrap();
+        let despues =
+            PresupuestoMensual::nuevo(&cat_gasto(), usd(5000), None, fecha(2026, 12, 1)).unwrap();
+        assert_eq!(antes.monto_limite.moneda, CodigoMoneda::VES);
+        assert_eq!(despues.monto_limite.moneda, CodigoMoneda::USD);
     }
 }
