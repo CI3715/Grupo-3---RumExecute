@@ -118,6 +118,21 @@ impl EstadoLibros {
 
         Ok(())
     }
+
+    pub fn contexto_libro(&self) -> Result<ContextoLibro, String> {
+        self.repositorio()?;
+
+        Ok(ContextoLibro {
+            generacion: self.generacion,
+            usuario_id: self.perfil_activo.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContextoLibro {
+    pub generacion: u64,
+    pub usuario_id: Option<String>,
 }
 
 pub struct CoordinadorSesion {
@@ -565,6 +580,33 @@ mod tests {
             estado.verificar_generacion(estado.generacion()).is_ok()
         );
 
+        drop(estado);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn contexto_libro_refleja_cambio_de_perfil() {
+        let dir = std::env::temp_dir().join(format!(
+            "cuentas_claras_contexto_{}",
+            uuid::Uuid::new_v4()
+        ));
+    
+        let mut estado = EstadoLibros::nuevo(dir.clone()).unwrap();
+    
+        let inicial = estado.contexto_libro().unwrap();
+        assert_eq!(inicial.usuario_id, None);
+    
+        estado.cambiar_perfil(Some("ana")).unwrap();
+    
+        let actual = estado.contexto_libro().unwrap();
+    
+        assert_eq!(actual.usuario_id.as_deref(), Some("ana"));
+        assert_ne!(inicial.generacion, actual.generacion);
+    
+        assert!(
+            estado.verificar_generacion(inicial.generacion).is_err()
+        );
+    
         drop(estado);
         fs::remove_dir_all(dir).unwrap();
     }
