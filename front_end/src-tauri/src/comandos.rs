@@ -339,10 +339,15 @@ pub async fn iniciar_sesion(
 }
 
 #[tauri::command]
-pub async fn obtener_perfil_propio() -> Result<crate::infraestructura::cliente_auth::DatosUsuario, String> {
-    let token = crate::infraestructura::cliente_auth::obtener_token_keyring()?
-        .ok_or_else(|| "No hay una sesión activa guardada.".to_string())?;
-    crate::infraestructura::cliente_auth::peticion_perfil_propio(&token).await
+pub async fn obtener_perfil_propio(
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    coordinador: State<'_, CoordinadorSesion>,
+) -> Result<crate::infraestructura::cliente_auth::DatosUsuario, String> {
+    crate::infraestructura::servicio_sesion::restaurar_sesion(
+        repositorio.inner(),
+        coordinador.inner(),
+    )
+    .await
 }
 
 #[tauri::command]

@@ -90,3 +90,44 @@ pub async fn cerrar_sesion(
 
     Ok(())
 }
+
+pub async fn restaurar_sesion(
+    estado_libros: &Mutex<EstadoLibros>,
+    coordinador: &CoordinadorSesion,
+) -> Result<cliente_auth::DatosUsuario, String> {
+    // Impedir que otra transición de sesión ocurra ientras verificamos la identidad.
+    let _permiso = coordinador.bloqueo.write().await;
+
+    // Recuperar las credenciales guardadas.
+    let token = cliente_auth::obtener_token_keyring()?
+        .ok_or_else(|| "No hay una sesión activa guardada.".to_string())?;
+
+    // Consultar al backend quién es el propietario del token.
+    let usuario = match cliente_auth::peticion_perfil_propio(&token).await {
+        Ok(usuario) => usuario,
+
+        Err(error) => {
+            // En la implementación actual, cliente_auth borra el token cuando el backend responde
+            // HTTP 401. Si el token ya no existe, volvemos a invitado.
+            if cliente_auth::obtener_token_keyring()?.is_none() {
+                let mut estado = estado_libros
+                    .lock()
+                    .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
+
+                estado.cambiar_perfil(None)?;
+            }
+
+            // Si fue un problema de conexión, no cambiamos el libro y conservamos la sesión para reintentar.
+            return Err(error);
+        }
+    };
+
+    // Activar exclusivamente el libro del usuario verificado.
+    let mut estado = estado_libros
+        .lock()
+        .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
+
+    estado.cambiar_perfil(Some(&usuario.id))?;
+
+    Ok(usuario)
+}

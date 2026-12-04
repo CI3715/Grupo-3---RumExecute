@@ -12,6 +12,7 @@ use tauri::Manager;
 
 use infraestructura::gestor_libros::EstadoLibros;
 use infraestructura::gestor_libros::CoordinadorSesion;
+use infraestructura::cliente_auth::obtener_token_keyring;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PingBackendResponse {
@@ -77,10 +78,22 @@ pub fn run() {
         .setup(|app| {
             let directorio_datos = app.path().app_data_dir()?;
             fs::create_dir_all(&directorio_datos)?;
-            let estado_libros = EstadoLibros::nuevo(directorio_datos)
-                .map_err(std::io::Error::other)?;
-            app.manage(CoordinadorSesion::default());
+            let estado_libros = match obtener_token_keyring()
+                .map_err(std::io::Error::other)?
+            {
+                Some(_) => {
+                    // Existe una sesión guardada, pero todavía no conocemos su identidad verificada
+                    EstadoLibros::nuevo_con_sesion_pendiente(directorio_datos)
+                }
+
+                None => {
+                    // No hay sesión: abrir directamente el libro local
+                    EstadoLibros::nuevo(directorio_datos)
+                        .map_err(std::io::Error::other)?
+                }
+            };
             app.manage(Mutex::new(estado_libros));
+            app.manage(CoordinadorSesion::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

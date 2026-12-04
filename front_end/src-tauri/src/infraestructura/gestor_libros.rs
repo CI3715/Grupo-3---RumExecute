@@ -38,6 +38,17 @@ impl EstadoLibros {
         })
     }
 
+    pub fn nuevo_con_sesion_pendiente(
+        directorio_datos: PathBuf,
+    ) -> Self {
+        Self {
+            directorio_datos,
+            perfil_activo: None,
+            repositorio: None,
+            generacion: 0,
+        }
+    }
+
     pub fn repositorio(&self) -> Result<&RepositorioLibroSqlite, String> {
         self.repositorio
             .as_ref()
