@@ -114,9 +114,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const cerrarSesion = useCallback(async () => {
-    await cerrarSesionService();
-    setUsuario(null);
-    setAvisoSesion(null);
+    // Impedir nuevas operaciones financieras mientras cambia el libro.
+    setEstadoLibro("restaurando");
+    setContextoLibro(null);
+  
+    try {
+      // Rust elimina la sesión y activa el libro invitado.
+      await cerrarSesionService();
+    
+      // Obtener la generación del nuevo libro.
+      const contexto = await invoke<ContextoLibro>(
+        "obtener_contexto_libro"
+      );
+    
+      setUsuario(null);
+      setContextoLibro(contexto);
+      setAvisoSesion(null);
+      setEstadoLibro("listo");
+    
+      // La última exportación pertenece a la sesión anterior.
+      setUltimaExportacion(null);
+      sessionStorage.removeItem(SESSION_KEY_ULTIMA_EXPORT);
+    } catch (error) {
+      setEstadoLibro("error");
+      setAvisoSesion(
+        "No se pudo completar el cambio de sesión. Comprueba el estado de la aplicación."
+      );
+    
+      throw error;
+    }
   }, []);
 
   return (
