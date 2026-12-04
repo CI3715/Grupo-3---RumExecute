@@ -20,6 +20,13 @@ import {
   descartarRechazoColaLocal,
 } from "../services/syncService";
 import {
+  CategoriaNodo,
+  elegirCategoriaGrupo,
+  formatearRutaCategoria,
+  listarCategoriasArbol,
+  obtenerCategoriaGrupoLocal,
+} from "../services/presupuestosService";
+import {
   UsuarioPublico,
   ListadoAmistades,
   ListadoGrupos,
@@ -90,8 +97,10 @@ export default function VistaComunidad({
   const [guardandoGasto, setGuardandoGasto] = useState(false);
   const [confirmandoGasto, setConfirmandoGasto] = useState(false);
 
-  // Estado de Sincronización, Cuenta por Grupo, Pendientes y Cola Offline
+  // Estado de Sincronización, Cuenta por Grupo, Categoría por Grupo, Pendientes y Cola Offline
   const [cuentaElegidaGrupo, setCuentaElegidaGrupo] = useState<CuentaPorGrupo | null>(null);
+  const [categoriaGrupoId, setCategoriaGrupoId] = useState<string>("cat-otros-gastos");
+  const [categoriasArbolGasto, setCategoriasArbolGasto] = useState<CategoriaNodo[]>([]);
   const [partesPendientes, setPartesPendientes] = useState<PartePendienteLocal[]>([]);
   const [colaOffline, setColaOffline] = useState<OperacionGastoOffline[]>([]);
   const [rechazosCola, setRechazosCola] = useState<RechazoColaOffline[]>([]);
@@ -109,7 +118,11 @@ export default function VistaComunidad({
     if (grupoIdActual) {
       const c = await obtenerCuentaGrupo(grupoIdActual);
       setCuentaElegidaGrupo(c);
+      setCategoriaGrupoId(obtenerCategoriaGrupoLocal(grupoIdActual));
     }
+    listarCategoriasArbol()
+      .then((lista) => setCategoriasArbolGasto(lista.filter((c) => c.tipo === "gasto" && !c.archivada)))
+      .catch(() => {});
   }, []);
 
   const cargarDatos = useCallback(async () => {
@@ -979,7 +992,7 @@ export default function VistaComunidad({
               <button type="button" onClick={() => setTabGrupo("balances")} className={tabGrupo === "balances" ? "btn btn-primary" : "btn btn-secondary"}>Balances</button>
               <button type="button" onClick={() => setTabGrupo("miembros")} className={tabGrupo === "miembros" ? "btn btn-primary" : "btn btn-secondary"}>Miembros ({grupoActivo.miembros.length})</button>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
               <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
                 Cuenta asociada ({grupoActivo.moneda}):
               </span>
@@ -991,7 +1004,7 @@ export default function VistaComunidad({
                 <select
                   className="form-select"
                   value={cuentaElegidaGrupo?.cuenta_id_personal || ""}
-                  style={{ fontSize: "12.5px", padding: "6px 10px", minWidth: "200px" }}
+                  style={{ fontSize: "12.5px", padding: "6px 10px", minWidth: "185px" }}
                   onChange={async (e) => {
                     const nuevaCuentaId = e.target.value;
                     if (!nuevaCuentaId) return;
@@ -1022,6 +1035,29 @@ export default function VistaComunidad({
                     ))}
                 </select>
               )}
+              <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+                Categoría:
+              </span>
+              <select
+                className="form-select"
+                value={categoriaGrupoId}
+                style={{ fontSize: "12.5px", padding: "6px 10px", minWidth: "155px" }}
+                onChange={async (e) => {
+                  const idCat = e.target.value;
+                  setCategoriaGrupoId(idCat);
+                  await elegirCategoriaGrupo(grupoActivo.id, idCat);
+                  setAviso({
+                    tipo: "exito",
+                    texto: `Categoría '${formatearRutaCategoria(idCat, categoriasArbolGasto)}' asignada a las partes futuras de este grupo.`,
+                  });
+                }}
+              >
+                {categoriasArbolGasto.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {formatearRutaCategoria(c.id, categoriasArbolGasto)}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
           {tabGrupo === "gastos" && (

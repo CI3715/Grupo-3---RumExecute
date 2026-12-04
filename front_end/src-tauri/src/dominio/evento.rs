@@ -1,15 +1,15 @@
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
-use chrono::{DateTime, Utc, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use super::categoria::{Categoria, TipoCategoria};
 use super::cuenta::TipoCuenta;
+use super::dispositivo::DispositivoId;
+use super::errores::ErrorDominio;
 use super::moneda::CodigoMoneda;
 use super::monto::Monto;
 use super::movimiento::TipoMovimiento;
 use super::tasa_cambio::ParMonedas;
-use super::dispositivo::DispositivoId;
-use super::errores::ErrorDominio;
 
 /// Datos específicos asociados a la creación de una cuenta en el libro.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,16 +124,16 @@ pub struct DatosMonedaCreada {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatosPresupuestoDefinido {
     pub id_categoria: String,
-    pub monto_limite: Decimal,
+    pub monto_limite: Monto,
     pub umbral_porcentaje: u8,
-    pub mes_inicio: String,
+    pub mes_inicio: NaiveDate,
 }
 
 /// Datos asociados a la eliminación de un presupuesto desde `mes_inicio` en adelante.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatosPresupuestoEliminado {
     pub id_categoria: String,
-    pub mes_inicio: String,
+    pub mes_inicio: NaiveDate,
 }
 
 /// Evento inmutable del libro contable (Event Sourcing - INV-13, INV-04).
@@ -430,7 +430,6 @@ impl EventoLibro {
             datos,
         }
     }
-    
 
     /// Constructor para un evento de eliminación de tasa nueva
     pub fn nuevo_tasa_eliminada(
@@ -813,8 +812,8 @@ impl EventoLibro {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rust_decimal::Decimal;
     use chrono::TimeZone;
+    use rust_decimal::Decimal;
 
     fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
@@ -826,9 +825,11 @@ mod tests {
         dia: u32,
         hora: u32,
         minuto: u32,
-        segundo: u32
+        segundo: u32,
     ) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo).single().unwrap()
+        Utc.with_ymd_and_hms(anio, mes, dia, hora, minuto, segundo)
+            .single()
+            .unwrap()
     }
 
     #[test]
@@ -845,14 +846,14 @@ mod tests {
 
         let evento = EventoLibro::nuevo_cuenta_creada(
             "evt-001",
-            instante(2026, 10, 14, 20, 0 ,0),
+            instante(2026, 10, 14, 20, 0, 0),
             "disp-local-pc",
             datos.clone(),
         );
 
         assert_eq!(evento.id(), "evt-001");
         assert_eq!(evento.tipo(), "cuenta_creada");
-        assert_eq!(evento.momento_registro(), &instante(2026, 10, 14, 20, 0 ,0));
+        assert_eq!(evento.momento_registro(), &instante(2026, 10, 14, 20, 0, 0));
         assert_eq!(evento.dispositivo_origen(), "disp-local-pc");
         assert_eq!(evento.id_cuenta(), Some("cta-123"));
 
@@ -963,8 +964,12 @@ mod tests {
             saldo_inicial: saldo,
         };
 
-        let evento =
-            EventoLibro::nuevo_cuenta_creada("evt-999", instante(2026, 10, 24, 21, 0, 0), "disp-01", datos);
+        let evento = EventoLibro::nuevo_cuenta_creada(
+            "evt-999",
+            instante(2026, 10, 24, 21, 0, 0),
+            "disp-01",
+            datos,
+        );
 
         let json = serde_json::to_string(&evento).expect("Debe serializar a JSON");
         assert!(json.contains("\"id\":\"evt-999\""));
@@ -977,10 +982,7 @@ mod tests {
 
     #[test]
     fn test_creacion_evento_gasto_de_grupo_aplicado() {
-        let monto = Monto::new(
-            Decimal::new(3334, 2),
-            CodigoMoneda::USD,
-        );
+        let monto = Monto::new(Decimal::new(3334, 2), CodigoMoneda::USD);
 
         let datos = DatosGastoDeGrupoAplicado {
             id_evento_servidor: "evento-servidor-1".into(),
@@ -998,7 +1000,8 @@ mod tests {
             instante(2026, 11, 22, 13, 0, 0),
             "dispositivo-1",
             datos.clone(),
-        ).unwrap();
+        )
+        .unwrap();
 
         assert_eq!(evento.id(), "gasto_grupo:evento-servidor-1");
         assert_eq!(evento.tipo(), "gasto_de_grupo_aplicado");
@@ -1007,15 +1010,13 @@ mod tests {
         let EventoLibro::GastoDeGrupoAplicado {
             datos: datos_evento,
             ..
-        } = &evento else {
+        } = &evento
+        else {
             panic!("Tipo de evento incorrecto");
         };
 
         assert_eq!(datos_evento, &datos);
-        assert_eq!(
-            datos_evento.id_evento_servidor,
-            "evento-servidor-1"
-        );
+        assert_eq!(datos_evento.id_evento_servidor, "evento-servidor-1");
         assert_eq!(datos_evento.monto.cantidad, Decimal::new(3334, 2));
     }
 
@@ -1218,11 +1219,7 @@ mod tests {
             cat,
         );
 
-        let desordenados = [
-            siguiente.clone(),
-            con_decimales.clone(),
-            exacto.clone(),
-        ];
+        let desordenados = [siguiente.clone(), con_decimales.clone(), exacto.clone()];
         let ordenados = EventoLibro::ordenar_determinista(&desordenados);
 
         assert_eq!(ordenados, vec![&exacto, &con_decimales, &siguiente]);
@@ -1342,5 +1339,4 @@ mod tests {
         assert!(resultado.eventos_rechazados.is_empty());
         assert_eq!(resultado.eventos_resultantes, vec![ev_disp_a]);
     }
-
 }

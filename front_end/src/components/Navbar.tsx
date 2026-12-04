@@ -3,13 +3,15 @@
 import { DatosUsuario } from "../services/authService";
 
 interface NavbarProps {
-  tabActivo?: "cuentas" | "patrimonio" | "tasas" | "comunidad" | "respaldo";
-  onCambiarTab?: (tab: "cuentas" | "patrimonio" | "tasas" | "comunidad" | "respaldo") => void;
+  tabActivo?: "cuentas" | "patrimonio" | "presupuestos" | "tasas" | "comunidad" | "respaldo";
+  onCambiarTab?: (tab: "cuentas" | "patrimonio" | "presupuestos" | "tasas" | "comunidad" | "respaldo") => void;
   onNavigateHome?: () => void;
   usuario?: DatosUsuario | null;
   onOpenAuth?: (modo: "login" | "registro") => void;
   onCerrarSesion?: () => void;
   servidorOffline?: boolean;
+  onSincronizacionGlobal?: () => void;
+  sincronizandoGlobal?: boolean;
 }
 
 export default function Navbar({
@@ -20,6 +22,8 @@ export default function Navbar({
   onOpenAuth,
   onCerrarSesion,
   servidorOffline = false,
+  onSincronizacionGlobal,
+  sincronizandoGlobal = false,
 }: NavbarProps) {
   const iniciales = (nombre: string) => {
     const partes = nombre.trim().split(" ");
@@ -29,7 +33,7 @@ export default function Navbar({
   };
 
   return (
-    <header className="app-navbar" style={{ gap: "16px" }}>
+    <header className="app-navbar" style={{ gap: "10px 14px", flexWrap: "wrap", height: "auto", minHeight: "64px", paddingTop: "10px", paddingBottom: "10px" }}>
       <div
         className="brand-container"
         onClick={() => {
@@ -94,101 +98,60 @@ export default function Navbar({
           style={{
             display: "flex",
             alignItems: "center",
+            flexWrap: "wrap",
+            gap: "2px",
             backgroundColor: "var(--surface-hover)",
             padding: "3px",
             borderRadius: "10px",
             border: "1px solid var(--border-subtle)",
           }}
         >
-          <button
-            type="button"
-            onClick={() => onCambiarTab("cuentas")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              fontWeight: tabActivo === "cuentas" ? 700 : 500,
-              backgroundColor: tabActivo === "cuentas" ? "#FFFFFF" : "transparent",
-              color: tabActivo === "cuentas" ? "var(--text-primary)" : "var(--text-secondary)",
-              boxShadow: tabActivo === "cuentas" ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            Mis Cuentas
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onCambiarTab("patrimonio")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              fontWeight: tabActivo === "patrimonio" ? 700 : 500,
-              backgroundColor: tabActivo === "patrimonio" ? "#FFFFFF" : "transparent",
-              color: tabActivo === "patrimonio" ? "var(--text-primary)" : "var(--text-secondary)",
-              boxShadow: tabActivo === "patrimonio" ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            Patrimonio
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onCambiarTab("tasas")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              fontWeight: tabActivo === "tasas" ? 700 : 500,
-              backgroundColor: tabActivo === "tasas" ? "#FFFFFF" : "transparent",
-              color: tabActivo === "tasas" ? "var(--text-primary)" : "var(--text-secondary)",
-              boxShadow: tabActivo === "tasas" ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            Tasas de Cambio
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onCambiarTab("comunidad")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              fontWeight: tabActivo === "comunidad" ? 700 : 500,
-              backgroundColor: tabActivo === "comunidad" ? "#FFFFFF" : "transparent",
-              color: tabActivo === "comunidad" ? "var(--text-primary)" : "var(--text-secondary)",
-              boxShadow: tabActivo === "comunidad" ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            Grupos y Amigos
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onCambiarTab("respaldo")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              fontWeight: tabActivo === "respaldo" ? 700 : 500,
-              backgroundColor: tabActivo === "respaldo" ? "#FFFFFF" : "transparent",
-              color: tabActivo === "respaldo" ? "var(--text-primary)" : "var(--text-secondary)",
-              boxShadow: tabActivo === "respaldo" ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            Respaldo
-          </button>
+          {(
+            [
+              { id: "cuentas", label: "Mis Cuentas" },
+              { id: "patrimonio", label: "Patrimonio" },
+              { id: "presupuestos", label: "Presupuestos" },
+              { id: "tasas", label: "Tasas de Cambio" },
+              { id: "comunidad", label: "Grupos y Amigos" },
+              { id: "respaldo", label: "Respaldo" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onCambiarTab(item.id)}
+              style={{
+                padding: "6px 11px",
+                borderRadius: "8px",
+                fontSize: "12.5px",
+                whiteSpace: "nowrap",
+                fontWeight: tabActivo === item.id ? 700 : 500,
+                backgroundColor: tabActivo === item.id ? "#FFFFFF" : "transparent",
+                color: tabActivo === item.id ? "var(--text-primary)" : "var(--text-secondary)",
+                boxShadow: tabActivo === item.id ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                transition: "all 0.15s ease",
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
       )}
 
-      {/* Sección de Sesión de Usuario */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+      {/* Sección de Sincronización Global y Sesión de Usuario */}
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+        {onSincronizacionGlobal && (
+          <button
+            type="button"
+            onClick={onSincronizacionGlobal}
+            disabled={sincronizandoGlobal}
+            className="btn btn-secondary"
+            style={{ padding: "5px 10px", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }}
+            title="Sincronizar todos tus destinos y gastos compartidos"
+          >
+            {sincronizandoGlobal ? "Sincronizando..." : "↻ Sincronizar"}
+          </button>
+        )}
         {usuario ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <div
@@ -247,7 +210,7 @@ export default function Navbar({
               type="button"
               onClick={() => onOpenAuth?.("login")}
               className="btn btn-secondary"
-              style={{ padding: "6px 12px", fontSize: "12.5px" }}
+              style={{ padding: "6px 11px", fontSize: "12.5px", whiteSpace: "nowrap" }}
             >
               Iniciar Sesión
             </button>
@@ -256,9 +219,10 @@ export default function Navbar({
               onClick={() => onOpenAuth?.("registro")}
               className="btn btn-secondary"
               style={{
-                padding: "6px 12px",
+                padding: "6px 11px",
                 fontSize: "12.5px",
                 fontWeight: 700,
+                whiteSpace: "nowrap",
                 color: "var(--emerald-primary)",
                 borderColor: "var(--emerald-primary)",
               }}

@@ -1,14 +1,17 @@
-use chrono::{NaiveDate};
+use chrono::NaiveDate;
 
+use crate::aplicacion::presupuestos::{
+    evaluar_cruces_presupuesto_tras_gasto, AvisoPresupuestoDto,
+};
+use crate::aplicacion::proyeccion_categorias::{categorias_activas, proyectar_categorias};
 use crate::aplicacion::puertos::{ErrorRepositorio, GeneradorId, Reloj, RepositorioLibro};
-use crate::dominio::categoria::{catalogo_categorias, Categoria};
 use crate::dominio::cuenta::Cuenta;
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::{DatosMovimientoRegistrado, EventoLibro};
 use crate::dominio::moneda::CatalogoMonedas;
 use crate::dominio::moneda::Moneda;
 use crate::dominio::monto::Monto;
-use crate::dominio::movimiento::Movimiento;
+use crate::dominio::movimiento::{Movimiento, TipoMovimiento};
 use serde::{Deserialize, Serialize};
 
 /// Entrada del usuario para registrar un gasto o ingreso.
@@ -20,6 +23,12 @@ pub struct EntradaRegistrarMovimiento {
     pub categoria: String,
     pub fecha: String,
     pub descripcion: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResultadoRegistrarMovimiento {
+    pub movimiento: Movimiento,
+    pub avisos_presupuesto: Vec<AvisoPresupuestoDto>,
 }
 
 #[derive(Debug)]
@@ -46,6 +55,15 @@ pub fn registrar_movimiento(
     ids: &mut dyn GeneradorId,
     entrada: EntradaRegistrarMovimiento,
 ) -> Result<Movimiento, ErrorRegistrarMovimiento> {
+    registrar_movimiento_con_avisos(repo, reloj, ids, entrada).map(|r| r.movimiento)
+}
+
+pub fn registrar_movimiento_con_avisos(
+    repo: &mut dyn RepositorioLibro,
+    reloj: &dyn Reloj,
+    ids: &mut dyn GeneradorId,
+    entrada: EntradaRegistrarMovimiento,
+) -> Result<ResultadoRegistrarMovimiento, ErrorRegistrarMovimiento> {
     let momento_actual_utc = reloj.ahora();
 
     let fecha = NaiveDate::parse_from_str(entrada.fecha.trim(), "%Y-%m-%d")
@@ -55,20 +73,21 @@ pub fn registrar_movimiento(
             )
         })?;
 
-    // Reconstruir la cuenta afectada, el catálogo de monetas y el de categorías (fábrica + creadas)
+    // Reconstruir la cuenta afectada, el catálogo de monedas y las categorías activas
     let mut cuenta_opt: Option<Cuenta> = None;
     let mut catalogo_monedas = CatalogoMonedas::nuevo();
-    let mut categorias_disponibles = catalogo_categorias();
 
-    let mut eventos = repo.listar_eventos()?;
-    EventoLibro::ordenar_en_sitio(&mut eventos);
-    for evento in eventos {
+    let eventos_previos = repo.listar_eventos()?;
+    let categorias_disponibles = categorias_activas(&eventos_previos);
+    let _todas_categorias = proyectar_categorias(&eventos_previos);
+
+    for evento in EventoLibro::ordenar_determinista(&eventos_previos) {
         match evento {
             EventoLibro::MonedaCreada { datos, .. } => {
                 if let Ok(moneda) = Moneda::nueva_propia(
                     datos.codigo.as_str(),
-                    datos.nombre,
-                    datos.simbolo,
+                    datos.nombre.clone(),
+                    datos.simbolo.clone(),
                     datos.decimales,
                 ) {
                     catalogo_monedas.registrar_moneda(moneda);
@@ -77,22 +96,13 @@ pub fn registrar_movimiento(
             EventoLibro::CuentaCreada { datos, .. } => {
                 if datos.id_cuenta == entrada.id_cuenta {
                     cuenta_opt = Some(Cuenta {
-                        id: datos.id_cuenta,
-                        nombre: datos.nombre,
+                        id: datos.id_cuenta.clone(),
+                        nombre: datos.nombre.clone(),
                         tipo: datos.tipo,
                         moneda: datos.moneda,
                         saldo_inicial: datos.saldo_inicial,
                     });
                 }
-            }
-            EventoLibro::CategoriaCreada { datos, .. } => {
-                categorias_disponibles.push(Categoria {
-                    id: datos.id_categoria,
-                    nombre: datos.nombre,
-                    tipo: datos.tipo,
-                    id_padre: datos.id_padre,
-                    archivada: false,
-                });
             }
             _ => {}
         }
@@ -163,9 +173,30 @@ pub fn registrar_movimiento(
         datos_evento,
     );
 
+    let mut eventos_despues = eventos_previos.clone();
+    eventos_despues.push(evento.clone());
     repo.guardar(evento)?;
 
-    Ok(movimiento)
+    let avisos_presupuesto = if movimiento.tipo == TipoMovimiento::Gasto {
+        let id_cat = movimiento
+            .categoria
+            .as_ref()
+            .map(|c| c.id.as_str())
+            .unwrap_or("otros_gastos");
+        evaluar_cruces_presupuesto_tras_gasto(
+            &eventos_previos,
+            &eventos_despues,
+            movimiento.fecha,
+            id_cat,
+        )?
+    } else {
+        Vec::new()
+    };
+
+    Ok(ResultadoRegistrarMovimiento {
+        movimiento,
+        avisos_presupuesto,
+    })
 }
 
 #[cfg(test)]
