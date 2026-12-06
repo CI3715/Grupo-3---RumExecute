@@ -388,7 +388,7 @@ export function useCuentas() {
       monto_num: montoNum,
       monto_formateado: formatearMontoConSigno(montoNum, cuenta.moneda, entrada.tipo),
       fecha: fechaMovimiento,
-      categoria: entrada.categoria,
+      categoria: entrada.categoria_nombre || entrada.categoria,
       nota: entrada.nota?.trim() || "Sin descripción",
       estado: "vigente",
     };
