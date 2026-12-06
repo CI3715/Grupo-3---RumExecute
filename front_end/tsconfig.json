@@ -23,6 +23,9 @@
     "allowJs": true,
     "incremental": true,
     "esModuleInterop": true,
+    "types": [
+      "node"
+    ],
     "plugins": [
       {
         "name": "next"
@@ -31,6 +34,7 @@
   },
   "include": [
     "src",
+    "tests/**/*.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
