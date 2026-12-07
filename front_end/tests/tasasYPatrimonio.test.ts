@@ -18,7 +18,6 @@ import {
   MONEDAS_FABRICA,
   resolverTasaVigente,
   registrarTasa,
-  listarHistorialTasas,
   consultarPatrimonio,
   cambiarMonedaBase,
   obtenerMonedaBase,
@@ -37,8 +36,8 @@ describe("Entrega 4: Manejo de Monedas, Tasas de Cambio y Patrimonio Consolidado
 
   test("2. Resolución temporal histórica selecciona la tasa más reciente <= T", () => {
     const historial: TasaCambioItem[] = [
-      { id: "1", origen: "USD", destino: "VES", valor: 35.0, fecha_vigencia: "2026-09-01", momento_registro: "2026-09-01T10:00:00Z" },
-      { id: "2", origen: "USD", destino: "VES", valor: 40.0, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z" },
+      { id: "1", origen: "USD", destino: "VES", valor: 35.0, fecha_vigencia: "2026-09-01", momento_registro: "2026-09-01T10:00:00Z", fuente: "Manual" },
+      { id: "2", origen: "USD", destino: "VES", valor: 40.0, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z", fuente: "Manual" },
     ];
 
     // Consulta antes de la primera tasa registrada
@@ -57,7 +56,7 @@ describe("Entrega 4: Manejo de Monedas, Tasas de Cambio y Patrimonio Consolidado
 
   test("3. Tasa inversa automática calcula 1 / valor cuando solo existe el par opuesto", () => {
     const historial: TasaCambioItem[] = [
-      { id: "1", origen: "USD", destino: "VES", valor: 40.0, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z" },
+      { id: "1", origen: "USD", destino: "VES", valor: 40.0, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z", fuente: "Manual" },
     ];
 
     // Buscamos VES -> USD cuando sólo tenemos USD -> VES
@@ -69,8 +68,8 @@ describe("Entrega 4: Manejo de Monedas, Tasas de Cambio y Patrimonio Consolidado
 
   test("4. Prohibición estricta de triangulación (no inventa tasas puente)", () => {
     const historial: TasaCambioItem[] = [
-      { id: "1", origen: "USD", destino: "VES", valor: 40.0, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z" },
-      { id: "2", origen: "EUR", destino: "USD", valor: 1.10, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z" },
+      { id: "1", origen: "USD", destino: "VES", valor: 40.0, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z", fuente: "Manual" },
+      { id: "2", origen: "EUR", destino: "USD", valor: 1.10, fecha_vigencia: "2026-10-01", momento_registro: "2026-10-01T10:00:00Z", fuente: "Manual" },
     ];
 
     // Intentar convertir EUR -> VES cuando no existe tasa directa ni inversa EUR-VES

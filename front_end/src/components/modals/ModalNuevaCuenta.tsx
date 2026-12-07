@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { normalizarMontoInput, completarDecimalesOnBlur } from "../utils/formato";
-import { listarMonedas } from "../services/tasasService";
+import { normalizarMontoInput, completarDecimalesOnBlur } from "../../utils/formato";
+import { listarMonedas } from "../../services/tasasService";
 
 export interface EntradaCuentaForm {
   nombre: string;

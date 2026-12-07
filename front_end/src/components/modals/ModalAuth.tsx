@@ -4,7 +4,7 @@ import {
   DatosUsuario,
   iniciarSesion,
   registrarUsuario,
-} from "../services/authService";
+} from "../../services/authService";
 interface ModalAuthProps {
   isOpen: boolean;
   modoInicial?: "login" | "registro";

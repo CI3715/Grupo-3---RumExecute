@@ -5,12 +5,12 @@ import {
   ICONOS_CATEGORIAS,
   formatearMonto,
   formatearMontoConSigno,
-} from "../utils/formato";
-import ModalNuevoMovimiento, { EntradaMovimientoForm } from "./ModalNuevoMovimiento";
+} from "../../utils/formato";
+import ModalNuevoMovimiento, { EntradaMovimientoForm } from "../../components/modals/ModalNuevoMovimiento";
 import ModalCorregirMovimiento, {
   MovimientoItem,
   EntradaCorreccionForm,
-} from "./ModalCorregirMovimiento";
+} from "../../components/modals/ModalCorregirMovimiento";
 
 export interface DetalleCuentaData {
   id: string;

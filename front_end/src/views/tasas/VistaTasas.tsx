@@ -6,8 +6,8 @@ import {
   MonedaItem,
   EntradaRegistroTasa,
   EntradaCrearMoneda,
-} from "../types/tasas";
-import { obtenerFechaHoyISO } from "../services/tasasService";
+} from "../../types/tasas";
+import { obtenerFechaHoyISO } from "../../services/tasasService";
 
 interface VistaTasasProps {
   tasas: TasaCambioItem[];

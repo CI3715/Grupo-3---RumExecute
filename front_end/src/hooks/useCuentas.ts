@@ -1,12 +1,12 @@
 "use client";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CuentaItem } from "../components/ListaCuentas";
-import { SubtotalMoneda } from "../components/SubtotalesGrid";
-import { EntradaCuentaForm, ErrorValidacion } from "../components/ModalNuevaCuenta";
-import { EntradaMovimientoForm } from "../components/ModalNuevoMovimiento";
-import { EntradaCorreccionForm, MovimientoItem } from "../components/ModalCorregirMovimiento";
-import { DetalleCuentaData } from "../components/DetalleCuenta";
+import { CuentaItem } from "../views/cuentas/ListaCuentas";
+import { SubtotalMoneda } from "../views/cuentas/SubtotalesGrid";
+import { EntradaCuentaForm, ErrorValidacion } from "../components/modals/ModalNuevaCuenta";
+import { EntradaMovimientoForm } from "../components/modals/ModalNuevoMovimiento";
+import { EntradaCorreccionForm, MovimientoItem } from "../components/modals/ModalCorregirMovimiento";
+import { DetalleCuentaData } from "../views/cuentas/DetalleCuenta";
 import {
   AvisoCrucePresupuesto,
   AvisoPresupuestoRust,

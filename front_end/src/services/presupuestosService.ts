@@ -1,8 +1,8 @@
 "use client";
 
 import { invoke } from "@tauri-apps/api/core";
-import { MovimientoItem } from "../components/ModalCorregirMovimiento";
-import { CuentaItem } from "../components/ListaCuentas";
+import { MovimientoItem } from "../components/modals/ModalCorregirMovimiento";
+import { CuentaItem } from "../views/cuentas/ListaCuentas";
 import { TasaCambioItem } from "../types/tasas";
 
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
