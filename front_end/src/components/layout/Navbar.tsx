@@ -56,9 +56,8 @@ export default function Navbar({
         gap: "10px 14px",
         flexWrap: "wrap",
         height: "auto",
-        minHeight: "64px",
-        paddingTop: "10px",
-        paddingBottom: "10px",
+        minHeight: "68px",
+        padding: "10px 24px",
       }}
     >
       <Link

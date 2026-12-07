@@ -37,7 +37,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   } = useLibro();
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+    <div className="app-wrapper">
       <Navbar
         onNavigateHome={() => {
           setVistaCuentas("cuentas");
@@ -52,7 +52,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         onOpenAcercaDe={() => setModalAcercaDe(true)}
       />
 
-      <main className="main-container">
+      <main className="app-main">
         {avisoGlobal && (
           <BannerAviso
             tipo={avisoGlobal.tipo}

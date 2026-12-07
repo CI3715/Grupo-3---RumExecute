@@ -30,10 +30,16 @@ export default function ModalAcercaDe({ isOpen, onClose }: ModalAcercaDeProps) {
       className="modal-overlay"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="modal-card" style={{ maxWidth: "460px" }}>
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="acerca-de-titulo"
+        style={{ maxWidth: "460px" }}
+      >
         <div className="modal-header">
           <div>
-            <h3 className="modal-title">Acerca de {info.nombre}</h3>
+            <h3 id="acerca-de-titulo" className="modal-title">Acerca de {info.nombre}</h3>
             <p className="modal-subtitle">Versión v{info.version}</p>
           </div>
           <button onClick={onClose} className="btn-close" title="Cerrar">
