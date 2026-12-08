@@ -465,50 +465,47 @@ function adaptarResumenPatrimonioRust(
     };
   });
 
-  const subtotalesAdaptados: SubtotalPatrimonio[] = (res.subtotales || []).map((s: any) => {
-    const subtotalMonto = Number(s.subtotal ?? s.total ?? 0);
-    const esBase = s.moneda === monedaBase;
-    const cuentasMoneda = cuentasAdaptadas.filter((c) => c.moneda_original === s.moneda);
-    const cantidadCuentas = cuentasMoneda.length;
-
-    let subtotalConvertido: number | null = null;
-    let tasaVigente: number | null = null;
-
-    if (esBase) {
-      subtotalConvertido = subtotalMonto;
-      tasaVigente = 1.0;
-    } else if (
-      cuentasMoneda.length > 0 &&
-      cuentasMoneda.every((c) => c.saldo_convertido !== null)
-    ) {
-      subtotalConvertido = cuentasMoneda.reduce(
-        (acumulado, cuenta) =>
-          acumulado + (cuenta.saldo_convertido ?? 0),
-        0
+  const subtotalesAdaptados: SubtotalPatrimonio[] =
+    (res.subtotales || []).map((s: any) => {
+      const subtotalMonto = Number(s.total);
+      const moneda = s.moneda;
+    
+      const cuentasMoneda = cuentasAdaptadas.filter(
+        (c) => c.moneda_original === moneda
       );
     
-      tasaVigente = cuentasMoneda.find(
-        (c) => c.tasa_aplicada !== null
-      )?.tasa_aplicada ?? null;
-    }
-
-    const subtotalConvertidoFormateado = typeof s.subtotal_convertido_formateado === "string"
-        ? formatearMontoDecimal(s.subtotal_convertido_formateado, monedaBase, decimalesBase)
-        : subtotalConvertido !== null
-          ? formatearMonto(subtotalConvertido, monedaBase, decimalesBase)
+      const decimalesOriginales =
+        monedas.find((m) => m.codigo === moneda)?.decimales ?? 2;
+    
+      const subtotalFormateado = formatearMontoDecimal(
+        s.total,
+        moneda,
+        decimalesOriginales
+      );
+    
+      const subtotalConvertidoFormateado =
+        typeof s.subtotal_convertido_formateado === "string"
+          ? formatearMontoDecimal(
+              s.subtotal_convertido_formateado,
+              monedaBase,
+              decimalesBase
+            )
           : null;
-
-    return {
-      moneda: s.moneda,
-      simbolo: s.simbolo || (s.moneda === "VES" ? "Bs." : s.moneda === "USD" ? "$" : s.moneda === "EUR" ? "€" : s.moneda),
-      nombre: s.nombre || s.moneda,
-      subtotal: subtotalMonto,
-      subtotal_formateado: s.subtotal_formateado || s.subtotalFormateado || formatearMonto(subtotalMonto, s.moneda),
-      cantidad_cuentas: cantidadCuentas,
-      tasa_vigente: s.tasa_vigente ?? tasaVigente,
-      subtotal_convertido_formateado: subtotalConvertidoFormateado,
-    };
-  });
+          
+      return {
+        moneda,
+        simbolo: monedas.find((m) => m.codigo === moneda)?.simbolo
+          ?? (moneda === "VES" ? "Bs." : moneda === "USD" ? "$" : moneda),
+        nombre: monedas.find((m) => m.codigo === moneda)?.nombre ?? moneda,
+        subtotal: subtotalMonto,
+        subtotal_formateado: subtotalFormateado,
+        cantidad_cuentas: cuentasMoneda.length,
+        tasa_vigente: cuentasMoneda.find(
+          (c) => c.tasa_aplicada !== null
+        )?.tasa_aplicada ?? null,
+        subtotal_convertido_formateado: subtotalConvertidoFormateado,
+      };
+    });
 
   return {
     fecha_consulta: res.fecha_consulta || res.fechaConsulta || fechaConsulta,
