@@ -1,0 +1,464 @@
+"use client";
+
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { useAuth } from "./AuthContext";
+import { useCuentas } from "../hooks/useCuentas";
+import {
+  MonedaItem,
+  TasaCambioItem,
+  ResumenPatrimonioData,
+  EntradaRegistroTasa,
+  EntradaCrearMoneda,
+} from "../types/tasas";
+import {
+  obtenerFechaHoyISO,
+  listarMonedas,
+  obtenerMonedaBase,
+  cambiarMonedaBase,
+  registrarTasa,
+  eliminarTasa,
+  listarHistorialTasas,
+  consultarPatrimonio,
+  crearMonedaPropia,
+} from "../services/tasasService";
+import { verificarEstadoServidor } from "../services/authService";
+import { sincronizarCambios } from "../services/syncService";
+import {
+  obtenerConfiguracionSync,
+  sincronizarTodosLosDestinos,
+} from "../services/respaldoService";
+import {
+  AvisoCrucePresupuesto,
+  evaluarAvisosCrucePresupuesto,
+  listarCategoriasArbol,
+  obtenerMesActualISO,
+} from "../services/presupuestosService";
+import { EntradaMovimientoForm } from "../components/modals/ModalNuevoMovimiento";
+
+interface AvisoGlobal {
+  tipo: "exito" | "error";
+  texto: string;
+}
+
+interface LibroContextValue {
+  // Cuentas y movimientos (de useCuentas)
+  cuentas: ReturnType<typeof useCuentas>["cuentas"];
+  subtotales: ReturnType<typeof useCuentas>["subtotales"];
+  saldosIniciales: ReturnType<typeof useCuentas>["saldosIniciales"];
+  movimientosPorCuenta: ReturnType<typeof useCuentas>["movimientosPorCuenta"];
+  categoriasGasto: ReturnType<typeof useCuentas>["categoriasGasto"];
+  categoriasIngreso: ReturnType<typeof useCuentas>["categoriasIngreso"];
+  errorValidacion: ReturnType<typeof useCuentas>["errorValidacion"];
+  setErrorValidacion: ReturnType<typeof useCuentas>["setErrorValidacion"];
+  vistaCuentas: ReturnType<typeof useCuentas>["vista"];
+  setVistaCuentas: ReturnType<typeof useCuentas>["setVista"];
+  cuentaActivaDetalle: ReturnType<typeof useCuentas>["cuentaActivaDetalle"];
+  abrirDetalleCuenta: ReturnType<typeof useCuentas>["abrirDetalleCuenta"];
+  setCuentaSeleccionadaId: ReturnType<typeof useCuentas>["setCuentaSeleccionadaId"];
+  cargarCuentasTauri: ReturnType<typeof useCuentas>["cargarCuentasTauri"];
+  cargarCategoriasTauri: ReturnType<typeof useCuentas>["cargarCategoriasTauri"];
+  handleCrearCuenta: ReturnType<typeof useCuentas>["handleCrearCuenta"];
+  handleCrearCategoria: ReturnType<typeof useCuentas>["handleCrearCategoria"];
+  registrarMovimientoConSeguimiento: (m: EntradaMovimientoForm) => Promise<boolean>;
+  handleCorregirMovimiento: ReturnType<typeof useCuentas>["handleCorregirMovimiento"];
+
+  // Monedas, tasas y patrimonio
+  fechaConsultaPatrimonio: string;
+  setFechaConsultaPatrimonio: (f: string) => void;
+  monedaBaseActual: string;
+  monedasDisponibles: MonedaItem[];
+  tasasHistorial: TasaCambioItem[];
+  patrimonioData: ResumenPatrimonioData | null;
+  filtroParHistorial: { origen?: string; destino?: string } | null;
+  setFiltroParHistorial: (f: { origen?: string; destino?: string } | null) => void;
+  cargarMonedasYBase: () => Promise<void>;
+  cargarTasas: () => Promise<void>;
+  actualizarPatrimonio: () => Promise<void>;
+  handleCambiarMonedaBase: (nuevaBase: string) => Promise<void>;
+  handleGuardarTasa: (entrada: EntradaRegistroTasa) => Promise<void>;
+  handleEliminarTasa: (idTasa: string) => Promise<void>;
+  handleCrearMoneda: (entrada: EntradaCrearMoneda) => Promise<void>;
+
+  // Sincronización, conectividad y avisos globales
+  servidorOffline: boolean;
+  sincronizandoGlobal: boolean;
+  avisoGlobal: AvisoGlobal | null;
+  setAvisoGlobal: (a: AvisoGlobal | null) => void;
+  avisosPresupuesto: AvisoCrucePresupuesto[];
+  descartarAvisoPresupuesto: (idx: number) => void;
+  handleSincronizacionGlobal: () => Promise<void>;
+  recargarTodoLibro: () => Promise<void>;
+
+  // Control de modales globales (Auth y Acerca De)
+  modalAuth: boolean;
+  modoAuth: "login" | "registro";
+  abrirModalAuth: (modo: "login" | "registro") => void;
+  cerrarModalAuth: () => void;
+  modalAcercaDe: boolean;
+  setModalAcercaDe: (abierto: boolean) => void;
+}
+
+const LibroContext = createContext<LibroContextValue | null>(null);
+
+export function LibroProvider({ children }: { children: React.ReactNode }) {
+  const { usuario, setUsuario, setAvisoSesion } = useAuth();
+  const [servidorOffline, setServidorOffline] = useState(false);
+  const [sincronizandoGlobal, setSincronizandoGlobal] = useState(false);
+  const [avisoGlobal, setAvisoGlobal] = useState<AvisoGlobal | null>(null);
+  const [avisosPresupuesto, setAvisosPresupuesto] = useState<AvisoCrucePresupuesto[]>([]);
+
+  const [modalAuth, setModalAuth] = useState(false);
+  const [modoAuth, setModoAuth] = useState<"login" | "registro">("login");
+  const [modalAcercaDe, setModalAcercaDe] = useState(false);
+
+  const {
+    cuentas,
+    subtotales,
+    saldosIniciales,
+    movimientosPorCuenta,
+    categoriasGasto,
+    categoriasIngreso,
+    errorValidacion,
+    setErrorValidacion,
+    vista: vistaCuentas,
+    setVista: setVistaCuentas,
+    cuentaActivaDetalle,
+    abrirDetalleCuenta,
+    setCuentaSeleccionadaId,
+    cargarCuentasTauri,
+    cargarCategoriasTauri,
+    handleCrearCuenta,
+    handleCrearCategoria,
+    handleRegistrarMovimiento,
+    handleCorregirMovimiento,
+  } = useCuentas();
+
+  const [fechaConsultaPatrimonio, setFechaConsultaPatrimonio] = useState<string>(obtenerFechaHoyISO());
+  const [monedaBaseActual, setMonedaBaseActual] = useState<string>("USD");
+  const [monedasDisponibles, setMonedasDisponibles] = useState<MonedaItem[]>([]);
+  const [tasasHistorial, setTasasHistorial] = useState<TasaCambioItem[]>([]);
+  const [patrimonioData, setPatrimonioData] = useState<ResumenPatrimonioData | null>(null);
+  const [filtroParHistorial, setFiltroParHistorial] = useState<{ origen?: string; destino?: string } | null>(null);
+
+  const cargarMonedasYBase = useCallback(async () => {
+    try {
+      const lista = await listarMonedas();
+      const base = await obtenerMonedaBase();
+      setMonedasDisponibles(lista);
+      setMonedaBaseActual(base);
+    } catch (e) {
+      console.error("Error al cargar monedas:", e);
+    }
+  }, []);
+
+  const cargarTasas = useCallback(async () => {
+    try {
+      const lista = await listarHistorialTasas();
+      setTasasHistorial(lista);
+    } catch (e) {
+      console.error("Error al cargar tasas:", e);
+    }
+  }, []);
+
+  const actualizarPatrimonio = useCallback(async () => {
+    try {
+      const cuentasSimples = cuentas.map((c) => {
+        const saldoIni = saldosIniciales[c.id] ?? 0;
+        const movs = movimientosPorCuenta[c.id] || [];
+        const totalIngresos = movs.filter((m) => m.tipo === "ingreso").reduce((s, m) => s + m.monto_num, 0);
+        const totalGastos = movs.filter((m) => m.tipo === "gasto").reduce((s, m) => s + m.monto_num, 0);
+        const totalAjustes = movs.filter((m) => m.tipo === "ajuste").reduce((s, m) => s + m.monto_num, 0);
+        return {
+          id: c.id,
+          nombre: c.nombre,
+          tipo: c.tipo,
+          moneda: c.moneda,
+          saldo: saldoIni + totalIngresos - totalGastos + totalAjustes,
+        };
+      });
+
+      const res = await consultarPatrimonio(fechaConsultaPatrimonio, cuentasSimples);
+      setPatrimonioData(res);
+    } catch (e) {
+      console.error("Error al consultar patrimonio:", e);
+    }
+  }, [cuentas, saldosIniciales, movimientosPorCuenta, fechaConsultaPatrimonio]);
+
+  const recargarTodoLibro = useCallback(async () => {
+    await Promise.all([
+      cargarCuentasTauri(),
+      cargarCategoriasTauri(),
+      cargarMonedasYBase(),
+      cargarTasas(),
+    ]);
+  }, [cargarCuentasTauri, cargarCategoriasTauri, cargarMonedasYBase, cargarTasas]);
+
+  // Carga inicial + sincronización automática entre dispositivos si hay destino configurado
+  useEffect(() => {
+    recargarTodoLibro();
+    obtenerConfiguracionSync()
+      .then((cfg) => {
+        if (cfg?.configurado) {
+          return sincronizarTodosLosDestinos().then(() => recargarTodoLibro());
+        }
+      })
+      .catch(() => {});
+  }, [recargarTodoLibro]);
+
+  // Sincronización automática inicial de grupos si hay sesión activa
+  useEffect(() => {
+    if (!usuario || servidorOffline) return;
+    sincronizarCambios()
+      .then(() => cargarCuentasTauri())
+      .catch((e: any) => {
+        if (e?.message?.includes("venció")) {
+          setUsuario(null);
+        }
+      });
+  }, [usuario?.id, servidorOffline, cargarCuentasTauri, setUsuario]);
+
+  // Recalcular patrimonio cuando cambian datos base
+  useEffect(() => {
+    actualizarPatrimonio();
+  }, [fechaConsultaPatrimonio, monedaBaseActual, cuentas, tasasHistorial, actualizarPatrimonio]);
+
+  // Verificación de conectividad y sincronización periódica
+  useEffect(() => {
+    let enCurso = false;
+
+    const chequearConectividadYSincronizar = async (forzarSync = false) => {
+      if (enCurso) return;
+      enCurso = true;
+      try {
+        const activo = await verificarEstadoServidor();
+        let reconectado = false;
+        setServidorOffline((prevOffline) => {
+          if (prevOffline && activo) reconectado = true;
+          return !activo;
+        });
+
+        if (activo && usuario && (reconectado || forzarSync)) {
+          try {
+            await sincronizarCambios();
+            await cargarCuentasTauri();
+          } catch (err: any) {
+            if (err?.message?.includes("venció")) {
+              setUsuario(null);
+              setAvisoSesion("Tu sesión venció, inicia sesión de nuevo");
+            }
+          }
+        }
+      } finally {
+        enCurso = false;
+      }
+    };
+
+    const intervaloPing = setInterval(() => chequearConectividadYSincronizar(false), 4000);
+    const intervaloSync = setInterval(() => chequearConectividadYSincronizar(true), 5 * 60 * 1000);
+    const alVolverRed = () => chequearConectividadYSincronizar(true);
+    window.addEventListener("online", alVolverRed);
+
+    return () => {
+      clearInterval(intervaloPing);
+      clearInterval(intervaloSync);
+      window.removeEventListener("online", alVolverRed);
+    };
+  }, [usuario, cargarCuentasTauri, setUsuario, setAvisoSesion]);
+
+  const handleSincronizacionGlobal = useCallback(async () => {
+    setSincronizandoGlobal(true);
+    setAvisoGlobal(null);
+    const partesResumen: string[] = [];
+    const errores: string[] = [];
+
+    try {
+      const resDestinos = await sincronizarTodosLosDestinos();
+      if (resDestinos.destinos_exitosos > 0) {
+        partesResumen.push(
+          `${resDestinos.destinos_exitosos} destino(s): ${resDestinos.total_enviados} enviados, ${resDestinos.total_recibidos} recibidos`
+        );
+      }
+      if (resDestinos.destinos_fallidos.length > 0) {
+        errores.push(
+          resDestinos.destinos_fallidos.map((f) => `${f.alias}: ${f.motivo}`).join(" · ")
+        );
+      }
+    } catch {}
+
+    if (usuario && !servidorOffline) {
+      try {
+        const resGrupos = await sincronizarCambios();
+        const cambiosGrupos =
+          resGrupos.operaciones_offline_despachadas + resGrupos.eventos_aplicados;
+        partesResumen.push(
+          cambiosGrupos > 0
+            ? `Grupos: ${cambiosGrupos} actualización(es)`
+            : "Grupos al día"
+        );
+      } catch (err: any) {
+        if (err?.message?.includes("venció")) {
+          setUsuario(null);
+          setAvisoSesion("Tu sesión venció, inicia sesión de nuevo");
+        } else {
+          errores.push(err?.message || "No se pudieron sincronizar los grupos.");
+        }
+      }
+    }
+
+    await recargarTodoLibro();
+
+    if (errores.length > 0 && partesResumen.length === 0) {
+      setAvisoGlobal({ tipo: "error", texto: errores.join(" · ") });
+    } else if (partesResumen.length > 0) {
+      setAvisoGlobal({
+        tipo: "exito",
+        texto: `Sincronización global completada (${partesResumen.join(" · ")}).${
+          errores.length > 0 ? ` Avisos: ${errores.join(" · ")}` : ""
+        }`,
+      });
+    } else {
+      setAvisoGlobal({
+        tipo: "exito",
+        texto: "Todo está al día. Configura destinos en Respaldo o inicia sesión para sincronizar grupos.",
+      });
+    }
+    setSincronizandoGlobal(false);
+  }, [usuario, servidorOffline, recargarTodoLibro, setUsuario, setAvisoSesion]);
+
+  const handleCambiarMonedaBase = async (nuevaBase: string) => {
+    await cambiarMonedaBase(nuevaBase);
+    setMonedaBaseActual(nuevaBase);
+    await actualizarPatrimonio();
+  };
+
+  const handleGuardarTasa = async (entrada: EntradaRegistroTasa) => {
+    await registrarTasa(entrada);
+    await cargarTasas();
+    await actualizarPatrimonio();
+  };
+
+  const handleEliminarTasa = async (idTasa: string) => {
+    await eliminarTasa(idTasa);
+    await cargarTasas();
+    await actualizarPatrimonio();
+  };
+
+  const handleCrearMoneda = async (entrada: EntradaCrearMoneda) => {
+    await crearMonedaPropia(entrada);
+    await cargarMonedasYBase();
+  };
+
+  const registrarMovimientoConSeguimiento = async (m: EntradaMovimientoForm): Promise<boolean> => {
+    const ok = await handleRegistrarMovimiento(m, (avisosTauri) => {
+      setAvisosPresupuesto((prev) => [...avisosTauri, ...prev]);
+    });
+    if (ok && cuentaActivaDetalle) {
+      abrirDetalleCuenta(cuentaActivaDetalle.id);
+      const enModoTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+      if (!enModoTauri && m.tipo === "gasto") {
+        const mesMov = (m.fecha || "").slice(0, 7) || obtenerMesActualISO();
+        const montoNum = parseFloat(m.monto.replace(",", ".")) || 0;
+        const movSimulado = {
+          id: `tmp-${Date.now()}`,
+          id_cuenta: m.id_cuenta,
+          tipo: "gasto" as const,
+          monto_num: montoNum,
+          monto_formateado: m.monto,
+          fecha: m.fecha,
+          categoria: m.categoria_nombre || m.categoria,
+          nota: m.nota,
+          estado: "vigente" as const,
+        };
+        const movsConNuevo = {
+          ...movimientosPorCuenta,
+          [m.id_cuenta]: [movSimulado, ...(movimientosPorCuenta[m.id_cuenta] || [])],
+        };
+        listarCategoriasArbol(categoriasGasto, categoriasIngreso)
+          .then((arbol) => {
+            const nuevosAvisos = evaluarAvisosCrucePresupuesto({
+              mes: mesMov,
+              monedaBase: monedaBaseActual,
+              cuentas,
+              movimientosPorCuenta: movsConNuevo,
+              tasas: tasasHistorial,
+              arbol,
+            });
+            if (nuevosAvisos.length > 0) {
+              setAvisosPresupuesto((prev) => [...nuevosAvisos, ...prev]);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+    return ok;
+  };
+
+  return (
+    <LibroContext.Provider
+      value={{
+        cuentas,
+        subtotales,
+        saldosIniciales,
+        movimientosPorCuenta,
+        categoriasGasto,
+        categoriasIngreso,
+        errorValidacion,
+        setErrorValidacion,
+        vistaCuentas,
+        setVistaCuentas,
+        cuentaActivaDetalle,
+        abrirDetalleCuenta,
+        setCuentaSeleccionadaId,
+        cargarCuentasTauri,
+        cargarCategoriasTauri,
+        handleCrearCuenta,
+        handleCrearCategoria,
+        registrarMovimientoConSeguimiento,
+        handleCorregirMovimiento,
+        fechaConsultaPatrimonio,
+        setFechaConsultaPatrimonio,
+        monedaBaseActual,
+        monedasDisponibles,
+        tasasHistorial,
+        patrimonioData,
+        filtroParHistorial,
+        setFiltroParHistorial,
+        cargarMonedasYBase,
+        cargarTasas,
+        actualizarPatrimonio,
+        handleCambiarMonedaBase,
+        handleGuardarTasa,
+        handleEliminarTasa,
+        handleCrearMoneda,
+        servidorOffline,
+        sincronizandoGlobal,
+        avisoGlobal,
+        setAvisoGlobal,
+        avisosPresupuesto,
+        descartarAvisoPresupuesto: (idx) =>
+          setAvisosPresupuesto((prev) => prev.filter((_, i) => i !== idx)),
+        handleSincronizacionGlobal,
+        recargarTodoLibro,
+        modalAuth,
+        modoAuth,
+        abrirModalAuth: (modo) => {
+          setModoAuth(modo);
+          setModalAuth(true);
+        },
+        cerrarModalAuth: () => setModalAuth(false),
+        modalAcercaDe,
+        setModalAcercaDe,
+      }}
+    >
+      {children}
+    </LibroContext.Provider>
+  );
+}
+
+export function useLibro(): LibroContextValue {
+  const ctx = useContext(LibroContext);
+  if (!ctx) {
+    throw new Error("useLibro debe usarse dentro de un LibroProvider");
+  }
+  return ctx;
+}

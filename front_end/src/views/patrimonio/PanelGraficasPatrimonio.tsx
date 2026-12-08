@@ -1,0 +1,236 @@
+"use client";
+
+import { useState, useEffect, useMemo } from "react";
+import { Tarjeta, Boton } from "../../components/ui";
+import {
+  GraficaBarrasHorizontales,
+  GraficaLineaEvolucion,
+  ItemBarraHorizontal,
+} from "../../components/charts";
+import {
+  consultarEvolucionPatrimonio,
+  EvolucionPatrimonioResultado,
+  formatearMesCorto,
+  obtenerRangoUltimos12Meses,
+} from "../../services/informesService";
+import { ResumenPatrimonioData } from "../../types/tasas";
+import { CuentaItem } from "../cuentas/ListaCuentas";
+import { MovimientoItem } from "../../components/modals/ModalCorregirMovimiento";
+import { TasaCambioItem } from "../../types/tasas";
+import { formatearMonto } from "../../utils/formato";
+
+interface PanelGraficasPatrimonioProps {
+  patrimonioData: ResumenPatrimonioData;
+  monedaBase: string;
+  cuentas: CuentaItem[];
+  saldosIniciales: Record<string, number>;
+  movimientosPorCuenta: Record<string, MovimientoItem[]>;
+  tasas: TasaCambioItem[];
+}
+
+export default function PanelGraficasPatrimonio({
+  patrimonioData,
+  monedaBase,
+  cuentas,
+  saldosIniciales,
+  movimientosPorCuenta,
+  tasas,
+}: PanelGraficasPatrimonioProps) {
+  const rangoInicial = useMemo(() => obtenerRangoUltimos12Meses(), []);
+  const [modoComposicion, setModoComposicion] = useState<"cuenta" | "moneda">("cuenta");
+  const [mesInicio, setMesInicio] = useState(rangoInicial.mesInicio);
+  const [mesFin, setMesFin] = useState(rangoInicial.mesFin);
+  const [cuentaFiltroId, setCuentaFiltroId] = useState("");
+  const [evolucion, setEvolucion] = useState<EvolucionPatrimonioResultado | null>(null);
+  const [mostrarTabla, setMostrarTabla] = useState(false);
+
+  useEffect(() => {
+    let cancelado = false;
+    consultarEvolucionPatrimonio({
+      mesInicio,
+      mesFin,
+      idCuentaFiltro: cuentaFiltroId || undefined,
+      monedaBase,
+      cuentas,
+      saldosIniciales,
+      movimientosPorCuenta,
+      tasas,
+    })
+      .then((res) => {
+        if (!cancelado) setEvolucion(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [mesInicio, mesFin, cuentaFiltroId, monedaBase, cuentas, saldosIniciales, movimientosPorCuenta, tasas]);
+
+  const itemsComposicion: ItemBarraHorizontal[] = useMemo(() => {
+    const cuentasPat = patrimonioData.cuentas || [];
+    if (modoComposicion === "cuenta") {
+      return cuentasPat.map((c) => {
+        const faltaTasa = c.saldo_convertido === null;
+        return {
+          id: c.id,
+          etiqueta: c.nombre,
+          subetiqueta: c.moneda_original,
+          valor: faltaTasa ? null : c.saldo_convertido,
+          moneda: monedaBase,
+          tasaFaltanteTexto: faltaTasa
+            ? `Falta tasa ${c.moneda_original} → ${monedaBase}`
+            : null,
+        };
+      });
+    }
+
+    const porMoneda = new Map<string, { total: number; faltante: boolean }>();
+    for (const c of cuentasPat) {
+      const actual = porMoneda.get(c.moneda_original) || { total: 0, faltante: false };
+      if (c.saldo_convertido === null) {
+        actual.faltante = true;
+      } else {
+        actual.total += c.saldo_convertido;
+      }
+      porMoneda.set(c.moneda_original, actual);
+    }
+
+    return Array.from(porMoneda.entries()).map(([mon, info]) => ({
+      id: mon,
+      etiqueta: mon,
+      valor: info.faltante ? null : Math.round(info.total * 100) / 100,
+      moneda: monedaBase,
+      tasaFaltanteTexto: info.faltante ? `Falta tasa ${mon} → ${monedaBase}` : null,
+    }));
+  }, [patrimonioData, modoComposicion, monedaBase]);
+
+  const puntos = evolucion?.puntos || [];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "18px", marginTop: "20px" }}>
+      {/* Gráfica 1: Composición del Patrimonio */}
+      <Tarjeta style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+          <div>
+            <h3 style={{ fontSize: "16px", fontWeight: 800, margin: 0 }}>Composición del Patrimonio ({monedaBase})</h3>
+            <p style={{ fontSize: "12.5px", color: "var(--text-secondary)", margin: "2px 0 0" }}>
+              Distribución valorada en tu moneda base por cuenta o por moneda.
+            </p>
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <Boton
+              variante={modoComposicion === "cuenta" ? "primario" : "secundario"}
+              tamano="sm"
+              onClick={() => setModoComposicion("cuenta")}
+            >
+              Por Cuenta
+            </Boton>
+            <Boton
+              variante={modoComposicion === "moneda" ? "primario" : "secundario"}
+              tamano="sm"
+              onClick={() => setModoComposicion("moneda")}
+            >
+              Por Moneda
+            </Boton>
+          </div>
+        </div>
+
+        <GraficaBarrasHorizontales
+          items={itemsComposicion}
+          monedaPorDefecto={monedaBase}
+          vacioTexto="Aún no tienes cuentas con saldo para mostrar composición."
+        />
+      </Tarjeta>
+
+      {/* Gráfica 2: Evolución Mensual del Patrimonio al Cierre de Cada Mes */}
+      <Tarjeta style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: "12px" }}>
+          <div>
+            <h3 style={{ fontSize: "16px", fontWeight: 800, margin: 0 }}>
+              Evolución Mensual del Patrimonio ({monedaBase})
+            </h3>
+            <p style={{ fontSize: "12.5px", color: "var(--text-secondary)", margin: "2px 0 0" }}>
+              Valoración al cierre de cada mes con las tasas vigentes en esa fecha.
+            </p>
+          </div>
+
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" style={{ fontSize: "11px" }}>Desde</label>
+              <input
+                type="month"
+                value={mesInicio}
+                onChange={(e) => setMesInicio(e.target.value)}
+                className="form-input"
+                style={{ padding: "5px 8px", fontSize: "12.5px", width: "140px" }}
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" style={{ fontSize: "11px" }}>Hasta</label>
+              <input
+                type="month"
+                value={mesFin}
+                onChange={(e) => setMesFin(e.target.value)}
+                className="form-input"
+                style={{ padding: "5px 8px", fontSize: "12.5px", width: "140px" }}
+              />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" style={{ fontSize: "11px" }}>Cuenta</label>
+              <select
+                value={cuentaFiltroId}
+                onChange={(e) => setCuentaFiltroId(e.target.value)}
+                className="form-select"
+                style={{ padding: "5px 8px", fontSize: "12.5px", minWidth: "150px" }}
+              >
+                <option value="">Todas las cuentas</option>
+                {cuentas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre} ({c.moneda})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Boton
+              variante="secundario"
+              tamano="sm"
+              onClick={() => setMostrarTabla((v) => !v)}
+            >
+              {mostrarTabla ? "Ocultar tabla" : "Ver tabla exacta"}
+            </Boton>
+          </div>
+        </div>
+
+        <GraficaLineaEvolucion puntos={puntos} monedaBase={monedaBase} />
+
+        {mostrarTabla && puntos.length > 0 && (
+          <div style={{ overflowX: "auto", marginTop: "6px" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px" }}>
+              <thead>
+                <tr style={{ borderBottom: "1px solid var(--border-subtle)", textAlign: "left" }}>
+                  <th style={{ padding: "6px 8px" }}>Mes</th>
+                  <th style={{ padding: "6px 8px" }}>Fecha cierre</th>
+                  <th style={{ padding: "6px 8px", textAlign: "right" }}>Patrimonio ({monedaBase})</th>
+                </tr>
+              </thead>
+              <tbody>
+                {puntos.map((p) => (
+                  <tr key={p.mes} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                    <td style={{ padding: "6px 8px", fontWeight: 600 }}>{formatearMesCorto(p.mes)}</td>
+                    <td style={{ padding: "6px 8px", color: "var(--text-secondary)" }}>{p.fecha_cierre}</td>
+                    <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700 }}>
+                      {p.total !== null ? (
+                        formatearMonto(p.total, monedaBase)
+                      ) : (
+                        <span style={{ color: "#B45309" }}>Falta tasa</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Tarjeta>
+    </div>
+  );
+}
