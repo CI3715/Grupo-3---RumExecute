@@ -43,14 +43,27 @@ export const ICONOS_CATEGORIAS: Record<string, string> = {
   "Otros ingresos": "💵",
 };
 
-export function formatearMonto(cantidad: string | number, moneda: string): string {
+export function formatearMonto(
+  cantidad: string | number,
+  moneda: string,
+  decimales: number = 2
+): string {
   const simbolo = SIMBOLOS_MONEDA[moneda] || moneda;
   const num = Number(String(cantidad ?? "0").trim().replace(",", "."));
-  if (isNaN(num)) return `${simbolo} 0,00`;
 
-  const [enteroRaw, decimal = "00"] = Math.abs(num).toFixed(2).split(".");
+  if (!Number.isFinite(num)) {
+    return `${simbolo} 0,${"0".repeat(decimales)}`;
+  }
+
+  const [enteroRaw, decimal = ""] = Math.abs(num)
+    .toFixed(decimales)
+    .split(".");
+
   const entero = enteroRaw.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return num < 0 ? `- ${simbolo} ${entero},${decimal}` : `${simbolo} ${entero},${decimal}`;
+
+  const montoFormateado = decimales > 0 ? `${entero},${decimal}` : entero;
+
+  return num < 0 ? `- ${simbolo} ${montoFormateado}` : `${simbolo} ${montoFormateado}`;
 }
 
 export function formatearMontoConSigno(
