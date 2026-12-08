@@ -321,7 +321,7 @@ export async function listarHistorialTasas(
       valor: Number(t.valor),
       fecha_vigencia: t.fecha_vigencia,
       fuente: t.fuente || "Manual",
-      momento_registro: t.momento_registro,
+      momento_registro: "",
       eliminada: Boolean(t.eliminada),
     }));
   } else {
