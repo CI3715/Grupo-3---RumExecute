@@ -194,7 +194,7 @@ export async function crearMonedaPropia(
     if (generacionLibro === undefined) {
       throw new Error("El libro todavía no está preparado.");
     }
-  
+
     await invoke("crear_moneda", {
       entrada: {
         codigo,
@@ -211,7 +211,10 @@ export async function crearMonedaPropia(
   return nuevaMoneda;
 }
 
-export async function registrarTasa(entrada: EntradaRegistroTasa): Promise<TasaCambioItem> {
+export async function registrarTasa(
+  entrada: EntradaRegistroTasa,
+  generacionLibro?: number
+): Promise<TasaCambioItem> {
   const origen = entrada.origen.trim().toUpperCase();
   const destino = entrada.destino.trim().toUpperCase();
 
@@ -240,29 +243,20 @@ export async function registrarTasa(entrada: EntradaRegistroTasa): Promise<TasaC
   };
 
   if (enTauri()) {
-    try {
-      await invoke("registrar_tasa", {
-        entrada: {
-          origen,
-          destino,
-          valor: valorNum.toString(),
-          fecha_vigencia: entrada.fecha_vigencia,
-          fuente: nuevaTasa.fuente,
-        },
-      })
-      .catch(() => invoke("registrar_tasa", { entrada: nuevaTasa }))
-      .catch(() => invoke("registrar_tasa", {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+  
+    await invoke("registrar_tasa", {
+      entrada: {
         origen,
         destino,
         valor: valorNum.toString(),
         fecha_vigencia: entrada.fecha_vigencia,
         fuente: nuevaTasa.fuente,
-      }));
-    } catch {
-      const lista = obtenerTasasLocales();
-      lista.push(nuevaTasa);
-      guardarTasasLocales(lista);
-    }
+      },
+      generacionLibro,
+    });
   } else {
     const lista = obtenerTasasLocales();
     lista.push(nuevaTasa);

@@ -602,7 +602,19 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleGuardarTasa = async (entrada: EntradaRegistroTasa) => {
-    await registrarTasa(entrada);
+    const generacionOperacion = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && generacionOperacion === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await registrarTasa(entrada, generacionOperacion);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
     await cargarTasas();
     await actualizarPatrimonio();
   };
@@ -628,7 +640,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
     if (enTauri && generacionActualRef.current !== generacionOperacion) {
       return;
     }
-    
+
     await cargarMonedasYBase();
   };
 
