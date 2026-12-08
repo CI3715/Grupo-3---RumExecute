@@ -155,7 +155,10 @@ export async function cambiarMonedaBase(
   return codigoUpper;
 }
 
-export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<MonedaItem> {
+export async function crearMonedaPropia(
+  entrada: EntradaCrearMoneda,
+  generacionLibro?: number
+): Promise<MonedaItem> {
   const codigo = entrada.codigo.trim().toUpperCase();
   if (!/^[A-Z]{3,5}$/.test(codigo)) {
     throw new Error("El código debe tener entre 3 y 5 letras mayúsculas (A-Z).");
@@ -174,7 +177,7 @@ export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<Mo
     throw new Error("Los decimales permitidos deben ser un número entre 0 y 8.");
   }
 
-  const todas = await listarMonedas();
+  const todas = await listarMonedas(generacionLibro);
   if (todas.some(m => m.codigo === codigo)) {
     throw new Error(`Ya existe una moneda registrada con el código ${codigo}.`);
   }
@@ -188,25 +191,19 @@ export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<Mo
   };
 
   if (enTauri()) {
-    try {
-      await invoke("crear_moneda", {
-        entrada: {
-          codigo,
-          nombre: entrada.nombre.trim(),
-          simbolo: entrada.simbolo.trim(),
-          decimales,
-        },
-      })
-      .catch(() => invoke("crear_moneda", { entrada: nuevaMoneda }))
-      .catch(() => invoke("crear_moneda", {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+  
+    await invoke("crear_moneda", {
+      entrada: {
         codigo,
         nombre: entrada.nombre.trim(),
         simbolo: entrada.simbolo.trim(),
         decimales,
-      }));
-    } catch {
-      guardarMonedaLocal(nuevaMoneda);
-    }
+      },
+      generacionLibro,
+    });
   } else {
     guardarMonedaLocal(nuevaMoneda);
   }
