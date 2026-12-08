@@ -99,17 +99,25 @@ export async function listarMonedas(
   return obtenerMonedasLocales();
 }
 
-export async function obtenerMonedaBase(): Promise<string> {
+export async function obtenerMonedaBase(
+  generacionLibro?: number
+): Promise<string> {
   if (enTauri()) {
-    try {
-      const base = await invoke<any>("obtener_moneda_base");
-      if (typeof base === "string" && base) return base;
-      if (base && typeof base === "object") {
-        if (base.moneda_base) return base.moneda_base;
-        if (base.monedaBase) return base.monedaBase;
-      }
-    } catch {}
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    const base = await invoke<string>("obtener_moneda_base", {
+      generacionLibro,
+    });
+
+    if (typeof base !== "string" || !base.trim()) {
+      throw new Error("Respuesta inválida al consultar la moneda base.");
+    }
+
+    return base;
   }
+
   if (typeof window !== "undefined") {
     return (
       localStorage.getItem(STORAGE_KEY_MONEDA_BASE) ||
@@ -117,6 +125,7 @@ export async function obtenerMonedaBase(): Promise<string> {
       "USD"
     );
   }
+
   return "USD";
 }
 

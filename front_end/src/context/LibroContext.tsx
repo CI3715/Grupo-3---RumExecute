@@ -169,7 +169,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const lista = await listarMonedas(generacionConsulta);
-      const base = await obtenerMonedaBase();
+      const base = await obtenerMonedaBase(generacionConsulta);
 
       // Ignorar respuestas de un libro anterior.
       if (
