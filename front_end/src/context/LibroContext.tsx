@@ -157,15 +157,41 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   }, [estadoLibro, contextoLibro?.generacion]);
 
   const cargarMonedasYBase = useCallback(async () => {
+    const enTauri =
+      typeof window !== "undefined" &&
+      "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && (estadoLibro !== "listo" || !contextoLibro)) {
+      return;
+    }
+
+    const generacionConsulta = contextoLibro?.generacion;
+
     try {
       const lista = await listarMonedas();
       const base = await obtenerMonedaBase();
+
+      // Ignorar respuestas de un libro anterior.
+      if (
+        enTauri &&
+        generacionActualRef.current !== generacionConsulta
+      ) {
+        return;
+      }
+
       setMonedasDisponibles(lista);
       setMonedaBaseActual(base);
     } catch (e) {
+      if (
+        enTauri &&
+        generacionActualRef.current !== generacionConsulta
+      ) {
+        return;
+      }
+
       console.error("Error al cargar monedas:", e);
     }
-  }, []);
+  }, [estadoLibro, contextoLibro?.generacion]);
 
   const cargarTasas = useCallback(async () => {
     try {
