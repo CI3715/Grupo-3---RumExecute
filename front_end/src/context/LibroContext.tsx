@@ -145,6 +145,17 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   const [patrimonioData, setPatrimonioData] = useState<ResumenPatrimonioData | null>(null);
   const [filtroParHistorial, setFiltroParHistorial] = useState<{ origen?: string; destino?: string } | null>(null);
 
+  // Limpiar datos financieros cuando cambia el libro activo.
+  useEffect(() => {
+    setMonedaBaseActual("USD");
+    setMonedasDisponibles([]);
+    setTasasHistorial([]);
+    setPatrimonioData(null);
+    setFiltroParHistorial(null);
+    setAvisosPresupuesto([]);
+    setAvisoGlobal(null);
+  }, [estadoLibro, contextoLibro?.generacion]);
+
   const cargarMonedasYBase = useCallback(async () => {
     try {
       const lista = await listarMonedas();
