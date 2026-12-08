@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import {
   DatosUsuario,
+  EntradaLogin,
+  iniciarSesion as iniciarSesionService,
   obtenerPerfil,
   cerrarSesion as cerrarSesionService,
   verificarEstadoServidor,
@@ -32,6 +34,7 @@ interface AuthContextValue {
   ultimaExportacion: UltimaExportacionSesion | null;
   registrarUltimaExportacion: (info: UltimaExportacionSesion) => void;
   cerrarSesion: () => Promise<void>;
+  iniciarSesionConLibro: (entrada: EntradaLogin) => Promise<DatosUsuario>;
   contextoLibro: ContextoLibro | null;
   estadoLibro: EstadoLibro;
 }
@@ -113,6 +116,76 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+const iniciarSesionConLibro = useCallback(async (
+  entrada: EntradaLogin
+): Promise<DatosUsuario> => {
+  const esTauri =
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window;
+
+  // Conservar el comportamiento de autenticación del navegador.
+  if (!esTauri) {
+    const sesion = await iniciarSesionService(entrada);
+    setUsuario(sesion.usuario);
+    return sesion.usuario;
+  }
+
+  if (estadoLibro !== "listo" || !contextoLibro) {
+    throw new Error("El libro todavía no está preparado.");
+  }
+
+  const contextoAnterior = contextoLibro;
+
+  // No permitir nuevas operaciones durante el cambio de perfil.
+  setEstadoLibro("restaurando");
+  setContextoLibro(null);
+
+  let usuarioAutenticado: DatosUsuario;
+
+  try {
+    const sesion = await iniciarSesionService(entrada);
+    usuarioAutenticado = sesion.usuario;
+  } catch (error) {
+    // Si la autenticación falló, Rust no debería haber
+    // cambiado de perfil. Recuperamos el contexto anterior.
+    setContextoLibro(contextoAnterior);
+    setEstadoLibro("listo");
+    throw error;
+  }
+
+  try {
+    const contexto = await invoke<ContextoLibro>(
+      "obtener_contexto_libro"
+    );
+
+    if (contexto.usuario_id !== usuarioAutenticado.id) {
+      throw new Error(
+        "El usuario autenticado no coincide con el libro activo."
+      );
+    }
+
+    setContextoLibro(contexto);
+    setUsuario(usuarioAutenticado);
+    setAvisoSesion(null);
+    setEstadoLibro("listo");
+
+    // La exportación anterior pertenece al perfil previo.
+    setUltimaExportacion(null);
+    sessionStorage.removeItem(SESSION_KEY_ULTIMA_EXPORT);
+
+    return usuarioAutenticado;
+  } catch (error) {
+    // Rust podría haber cambiado el libro, por lo que
+    // NO restauramos el contexto de la sesión anterior.
+    setContextoLibro(null);
+    setEstadoLibro("error");
+    setAvisoSesion(
+      "Se inició sesión, pero no se pudo confirmar el libro activo."
+    );
+    throw error;
+  }
+}, [estadoLibro, contextoLibro]);
+
   const cerrarSesion = useCallback(async () => {
     // Impedir nuevas operaciones financieras mientras cambia el libro.
     setEstadoLibro("restaurando");
@@ -157,6 +230,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ultimaExportacion,
         registrarUltimaExportacion,
         cerrarSesion,
+        iniciarSesionConLibro,
         contextoLibro,
         estadoLibro,
       }}
