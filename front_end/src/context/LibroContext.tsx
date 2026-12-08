@@ -194,13 +194,39 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   }, [estadoLibro, contextoLibro?.generacion]);
 
   const cargarTasas = useCallback(async () => {
+    const enTauri =
+      typeof window !== "undefined" &&
+      "__TAURI_INTERNALS__" in window;
+    
+    if (enTauri && (estadoLibro !== "listo" || !contextoLibro)) {
+      return;
+    }
+  
+    const generacionConsulta = contextoLibro?.generacion;
+  
     try {
       const lista = await listarHistorialTasas();
+    
+      // Descartar resultados de un libro anterior.
+      if (
+        enTauri &&
+        generacionActualRef.current !== generacionConsulta
+      ) {
+        return;
+      }
+    
       setTasasHistorial(lista);
     } catch (e) {
+      if (
+        enTauri &&
+        generacionActualRef.current !== generacionConsulta
+      ) {
+        return;
+      }
+    
       console.error("Error al cargar tasas:", e);
     }
-  }, []);
+  }, [estadoLibro, contextoLibro?.generacion]);
 
   const actualizarPatrimonio = useCallback(async () => {
     try {
