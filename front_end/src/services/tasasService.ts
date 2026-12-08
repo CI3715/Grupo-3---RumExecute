@@ -450,7 +450,8 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
             ? String(c.tasa_aplicada)
             : "Sin tasa",
       saldo_convertido: saldoConv,
-      saldo_convertido_formateado: c.saldo_convertido_formateado || (saldoConv !== null ? formatearMonto(saldoConv, monedaBase) : null),
+      saldo_convertido_formateado: c.saldo_convertido_formateado ||
+        (saldoConv !== null ? formatearMonto(saldoConv, monedaBase, decimalesBase) : null),
       fecha_tasa_vigente: tasaUsada?.fecha_vigencia ?? null,
       es_tasa_inversa: tasaUsada?.inversa ?? false,
     };
@@ -509,8 +510,7 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     cuentas: cuentasAdaptadas,
     subtotales: subtotalesAdaptados,
     total_consolidado: totalNum,
-    total_consolidado_formateado:
-      res.total_consolidado_formateado ||
+    total_consolidado_formateado: res.total_consolidado_formateado ||
       res.totalConsolidadoFormateado ||
       (totalNum !== null ? formatearMonto(totalNum, monedaBase, decimalesBase) : null),
     tasa_faltante: res.tasa_faltante || res.tasaFaltante || null,
