@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Tarjeta, Boton, EstadoVacio, BannerAviso } from "../../components/ui";
+import { Tarjeta, Boton, EstadoVacio } from "../../components/ui";
 import { GraficaBarrasAgrupadas } from "../../components/charts";
 import {
   consultarEvolucionMensual,
@@ -33,13 +33,10 @@ export default function VistaEvolucionMensual({
   const [cuentaFiltroId, setCuentaFiltroId] = useState("");
   const [datos, setDatos] = useState<EvolucionMensualResultado | null>(null);
   const [cargando, setCargando] = useState(false);
-  const [errorConsulta, setErrorConsulta] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelado = false;
     setCargando(true);
-    setErrorConsulta(null);
-    setDatos(null);
     consultarEvolucionMensual({
       mesInicio,
       mesFin,
@@ -51,13 +48,6 @@ export default function VistaEvolucionMensual({
     })
       .then((res) => {
         if (!cancelado) setDatos(res);
-      })
-      .catch((error: unknown) => {
-        if (!cancelado) {
-          setErrorConsulta(
-            error instanceof Error ? error.message : "No se pudo consultar la evolución mensual."
-          );
-        }
       })
       .finally(() => {
         if (!cancelado) setCargando(false);
@@ -109,8 +99,6 @@ export default function VistaEvolucionMensual({
           Últimos 12 meses
         </Boton>
       </div>
-
-      {errorConsulta && <BannerAviso tipo="error" texto={errorConsulta} autoOcultarMs={0} />}
 
       {/* Filtros */}
       <Tarjeta compacta style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>

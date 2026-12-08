@@ -9,14 +9,6 @@ use crate::aplicacion::cambiar_moneda_base::{
 use crate::aplicacion::consultar_patrimonio::{
     consultar_patrimonio as ejecutar_consultar_patrimonio, ErrorConsultarPatrimonio,
 };
-use crate::aplicacion::consultar_evolucion_patrimonio::{
-    consultar_evolucion_patrimonio as ejecutar_consultar_evolucion_patrimonio,
-    EntradaEvolucionPatrimonio, ErrorEvolucionPatrimonio, InformeEvolucionPatrimonioDto,
-};
-use crate::aplicacion::consultar_evolucion_mensual::{
-    consultar_evolucion_mensual as ejecutar_consultar_evolucion_mensual,
-    EntradaEvolucionMensual, ErrorEvolucionMensual, InformeEvolucionMensualDto,
-};
 use crate::aplicacion::corregir_movimiento::{
     corregir_movimiento as ejecutar_corregir_movimiento, EntradaCorregirMovimiento,
     ErrorCorregirMovimiento,
@@ -227,40 +219,6 @@ pub fn consultar_patrimonio(
         |error| match error {
             ErrorConsultarPatrimonio::Validacion(error) => ErrorComando::Validacion(error),
             ErrorConsultarPatrimonio::Repositorio(error) => ErrorComando::Tecnico(error.0),
-        },
-    )
-}
-
-#[tauri::command]
-pub fn consultar_evolucion_patrimonio(
-    entrada: EntradaEvolucionPatrimonio,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
-) -> Result<InformeEvolucionPatrimonioDto, ErrorComando> {
-    let repositorio = repositorio.lock().map_err(|error| {
-        ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
-    })?;
-
-    ejecutar_consultar_evolucion_patrimonio(&*repositorio, &RelojSistema, entrada).map_err(
-        |error| match error {
-            ErrorEvolucionPatrimonio::Validacion(error) => ErrorComando::Validacion(error),
-            ErrorEvolucionPatrimonio::Repositorio(error) => ErrorComando::Tecnico(error.0),
-        },
-    )
-}
-
-#[tauri::command]
-pub fn consultar_evolucion_mensual(
-    entrada: EntradaEvolucionMensual,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
-) -> Result<InformeEvolucionMensualDto, ErrorComando> {
-    let repositorio = repositorio.lock().map_err(|error| {
-        ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
-    })?;
-
-    ejecutar_consultar_evolucion_mensual(&*repositorio, &RelojSistema, entrada).map_err(
-        |error| match error {
-            ErrorEvolucionMensual::Validacion(error) => ErrorComando::Validacion(error),
-            ErrorEvolucionMensual::Repositorio(error) => ErrorComando::Tecnico(error.0),
         },
     )
 }

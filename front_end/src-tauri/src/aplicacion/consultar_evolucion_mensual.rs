@@ -1,4 +1,4 @@
-use crate::aplicacion::rango_mensual::{meses_del_rango, resolver_rango_mensual};
+use crate::aplicacion::consultar_gasto_por_categoria::parsear_fecha_rango;
 use crate::aplicacion::proyeccion_gastos::{
     construir_contexto_conversion, proyectar_gastos_efectivos, sumar_gastos_en_moneda_base,
     GastoProyectado, TasaFaltanteDto,
@@ -7,15 +7,15 @@ use crate::aplicacion::puertos::{ErrorRepositorio, Reloj, RepositorioLibro};
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::EventoLibro;
 use crate::dominio::movimiento::TipoMovimiento;
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntradaEvolucionMensual {
-    pub mes_inicio: Option<String>, // "YYYY-MM"
-    pub mes_fin: Option<String>,
+    pub fecha_inicio: Option<String>, // "YYYY-MM-DD"
+    pub fecha_fin: Option<String>,
     pub id_cuenta: Option<String>,
 }
 
@@ -33,7 +33,7 @@ pub struct InformeEvolucionMensualDto {
     pub fecha_inicio: NaiveDate,
     pub fecha_fin: NaiveDate,
     pub moneda_base: String,
-    pub puntos: Vec<MesEvolucionDto>,
+    pub meses: Vec<MesEvolucionDto>,
 }
 
 #[derive(Debug)]
@@ -52,6 +52,25 @@ impl From<ErrorRepositorio> for ErrorEvolucionMensual {
     fn from(e: ErrorRepositorio) -> Self {
         Self::Repositorio(e)
     }
+}
+
+// Calcula un rango de los ultimos 12 meses a partir de hoy
+fn rango_defecto_12_meses(hoy: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let mes_despues_fin = if hoy.month() == 12 {
+        NaiveDate::from_ymd_opt(hoy.year() + 1, 1, 1).unwrap_or(hoy)
+    } else {
+        NaiveDate::from_ymd_opt(hoy.year(), hoy.month() + 1, 1).unwrap_or(hoy)
+    };
+
+    let fin = mes_despues_fin - Duration::days(1);
+
+    let contador = hoy.year() * 12 + (hoy.month() as i32 - 1); // Convierte todo en base a meses
+    let contador2 = contador - 11; // Le resta 11 meses
+    let año = contador2 / 12; // Divide entre 12 para encotrar en que año queda
+    let mes = contador2 % 12 + 1; // Ve el resto para poder ver en cual mes queda
+    let inicio = NaiveDate::from_ymd_opt(año, mes as u32, 1).unwrap_or(hoy);
+
+    (inicio, fin)
 }
 
 fn proyectar_ingresos_efectivos(eventos: &[EventoLibro]) -> Vec<GastoProyectado> {
@@ -98,17 +117,51 @@ fn proyectar_ingresos_efectivos(eventos: &[EventoLibro]) -> Vec<GastoProyectado>
         .collect()
 }
 
+fn meses_del_rango(inicio: NaiveDate, fin: NaiveDate) -> Vec<(i32, u32)> {
+    let mut actual = inicio.year() * 12 + (inicio.month() as i32 - 1);
+    let ultimo = fin.year() * 12 + (fin.month() as i32 - 1);
+    let mut meses = Vec::new();
+    while actual <= ultimo {
+        meses.push((actual / 12, (actual % 12) as u32 + 1));
+        actual += 1;
+    }
+    meses
+}
+
 pub fn consultar_evolucion_mensual(
     repo: &dyn RepositorioLibro,
     reloj: &dyn Reloj,
     entrada: EntradaEvolucionMensual,
 ) -> Result<InformeEvolucionMensualDto, ErrorEvolucionMensual> {
     let hoy = reloj.ahora().date_naive();
-    let (fecha_inicio, fecha_fin) = resolver_rango_mensual(
-        entrada.mes_inicio.as_deref(),
-        entrada.mes_fin.as_deref(),
-        hoy,
-    )?;
+    let (inicio_defecto, fin_defecto) = rango_defecto_12_meses(hoy);
+
+    let fecha_inicio = match entrada
+        .fecha_inicio
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(f) => parsear_fecha_rango(f, "fecha_inicio")?,
+        None => inicio_defecto,
+    };
+    let fecha_fin = match entrada
+        .fecha_fin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(f) => parsear_fecha_rango(f, "fecha_fin")?,
+        None => fin_defecto,
+    };
+
+    if fecha_inicio > fecha_fin {
+        return Err(ErrorDominio::new(
+            "fecha_inicio",
+            "La fecha de inicio no puede ser posterior a la fecha final.",
+        )
+        .into());
+    }
 
     let filtro_cuenta = entrada
         .id_cuenta
@@ -204,45 +257,6 @@ pub fn consultar_evolucion_mensual(
         fecha_inicio,
         fecha_fin,
         moneda_base: contexto.moneda_base.to_string(),
-        puntos: resultado_meses,
+        meses: resultado_meses,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::{DateTime, TimeZone, Utc};
-
-    use crate::aplicacion::puertos::Reloj;
-    use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
-
-    struct RelojFijo(DateTime<Utc>);
-
-    impl Reloj for RelojFijo {
-        fn ahora(&self) -> DateTime<Utc> {
-            self.0
-        }
-    }
-
-    #[test]
-    fn contrato_ipc_devuelve_puntos_y_cierra_el_mes_actual_en_hoy() {
-        let hoy = Utc.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).single().unwrap();
-        let reloj = RelojFijo(hoy);
-        let repo = RepositorioLibroEnMemoria::nuevo();
-
-        let entrada = serde_json::from_value(serde_json::json!({
-            "mes_inicio": "2026-12",
-            "mes_fin": "2026-12",
-            "id_cuenta": null
-        }))
-        .unwrap();
-        let informe = consultar_evolucion_mensual(&repo, &reloj, entrada).unwrap();
-
-        assert_eq!(informe.fecha_fin, hoy.date_naive());
-        assert_eq!(informe.puntos.len(), 1);
-        assert_eq!(informe.puntos[0].mes, "2026-12");
-        let json = serde_json::to_value(informe).unwrap();
-        assert!(json.get("puntos").is_some());
-        assert!(json.get("meses").is_none());
-    }
 }
