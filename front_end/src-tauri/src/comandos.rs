@@ -82,6 +82,7 @@ use crate::aplicacion::sugerir_categoria::{
     EntradaSugerirCategoria,
     ErrorSugerirCategoria,
 };
+use crate::aplicacion::obtener_moneda_base::obtener_moneda_base as ejecutar_obtener_moneda_base;
 
 use crate::dominio::sugerencia::SugerenciaCategoria;
 use crate::dominio::categoria::Categoria;
@@ -119,6 +120,22 @@ pub fn listar_monedas(
             ErrorListarMonedas::Repositorio(error) => error.0,
         },
     )
+}
+
+#[tauri::command]
+pub fn obtener_moneda_base(
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
+) -> Result<String, String> {
+    let estado = repositorio
+        .lock()
+        .map_err(|error| format!("No se pudo acceder al libro local: {error}"))?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
+    let repo = estado.repositorio()?;
+
+    ejecutar_obtener_moneda_base(&*repo).map_err(|error| error.0)
 }
 
 #[tauri::command]
