@@ -639,14 +639,11 @@ export async function sincronizarCambios(): Promise<ResultadoSincronizacion> {
         ultima_sincronizacion: ahora,
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-
-      // Si Tauri no pudo acceder al keyring, utilizar HTTP directamente.
-      // La petición HTTP comprobará si el token realmente sigue siendo válido.
-      console.warn(
-        "Falló la sincronización mediante Tauri; intentando HTTP:",
-        msg
+      console.error(
+        "Falló la sincronización del libro mediante Tauri:",
+        err
       );
+      throw err;
     }
   }
 
