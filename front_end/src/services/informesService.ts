@@ -22,9 +22,26 @@ export interface PuntoEvolucionPatrimonio {
   tasas_faltantes: TasaFaltanteInforme[];
 }
 
+export interface CuentaComposicionPatrimonio {
+  id: string;
+  nombre: string;
+  moneda_original: string;
+  saldo_original: number;
+  valor_base: number | null;
+  tasas_faltantes: TasaFaltanteInforme[];
+}
+
+export interface MonedaComposicionPatrimonio {
+  moneda: string;
+  valor_base: number | null;
+  tasas_faltantes: TasaFaltanteInforme[];
+}
+
 export interface EvolucionPatrimonioResultado {
   moneda_base: string;
   puntos: PuntoEvolucionPatrimonio[];
+  composicion_por_cuenta?: CuentaComposicionPatrimonio[];
+  composicion_por_moneda?: MonedaComposicionPatrimonio[];
 }
 
 export interface PuntoEvolucionMensual {
@@ -117,6 +134,33 @@ function ultimoDiaDelMes(mesYYYYMM: string): string {
   return `${y}-${String(m).padStart(2, "0")}-${String(ultimo).padStart(2, "0")}`;
 }
 
+function fechaCierreDelMes(mesYYYYMM: string): string {
+  const hoy = new Date();
+  const mesActual = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}`;
+  if (mesYYYYMM !== mesActual) return ultimoDiaDelMes(mesYYYYMM);
+
+  return `${mesActual}-${String(hoy.getDate()).padStart(2, "0")}`;
+}
+
+type DecimalIPC = number | string | null;
+
+function convertirDecimalIPC(valor: DecimalIPC): number | null {
+  if (valor === null) return null;
+  const numero = Number(valor);
+  if (!Number.isFinite(numero)) {
+    throw new Error("El informe recibió un valor decimal no válido desde Rust.");
+  }
+  return numero;
+}
+
+function decimalIPCRequerido(valor: DecimalIPC): number {
+  const numero = convertirDecimalIPC(valor);
+  if (numero === null) {
+    throw new Error("El informe recibió un valor decimal obligatorio vacío desde Rust.");
+  }
+  return numero;
+}
+
 export function obtenerRangoUltimos12Meses(): { mesInicio: string; mesFin: string } {
   const hoy = new Date();
   const finY = hoy.getFullYear();
@@ -139,7 +183,7 @@ export function formatearMesCorto(mesYYYYMM: string): string {
 
 /**
  * Consulta la evolución del patrimonio al cierre de cada mes (RF-INF-01).
- * Intenta invocar al núcleo Rust vía Tauri IPC; si aún no está expuesto, usa cálculo local.
+ * La aplicación Tauri usa el cálculo Rust; el cálculo local solo sirve para la vista web.
  */
 export async function consultarEvolucionPatrimonio(params: {
   mesInicio: string;
@@ -152,27 +196,55 @@ export async function consultarEvolucionPatrimonio(params: {
   tasas: TasaCambioItem[];
 }): Promise<EvolucionPatrimonioResultado> {
   if (enTauri()) {
-    try {
-      const res = await invoke<any>("consultar_evolucion_patrimonio", {
-        entrada: {
-          mes_inicio: params.mesInicio,
-          mes_fin: params.mesFin,
-          id_cuenta: params.idCuentaFiltro || null,
-        },
-      });
-      if (res && Array.isArray(res.puntos)) {
-        return {
-          moneda_base: res.moneda_base || params.monedaBase,
-          puntos: res.puntos.map((p: any) => ({
-            mes: String(p.mes || "").slice(0, 7),
-            fecha_cierre: String(p.fecha_cierre || ""),
-            total: p.total === null || p.total === undefined ? null : Number(p.total),
-            moneda_base: p.moneda_base || res.moneda_base || params.monedaBase,
-            tasas_faltantes: Array.isArray(p.tasas_faltantes) ? p.tasas_faltantes : [],
-          })),
-        };
-      }
-    } catch {}
+    const res = await invoke<{
+      moneda_base: string;
+      puntos: Array<{
+        mes: string;
+        fecha_cierre: string;
+        total: DecimalIPC;
+        moneda_base: string;
+        tasas_faltantes: TasaFaltanteInforme[];
+      }>;
+      composicion_por_cuenta: Array<{
+        id: string;
+        nombre: string;
+        moneda_original: string;
+        saldo_original: DecimalIPC;
+        valor_base: DecimalIPC;
+        tasas_faltantes: TasaFaltanteInforme[];
+      }>;
+      composicion_por_moneda: Array<{
+        moneda: string;
+        valor_base: DecimalIPC;
+        tasas_faltantes: TasaFaltanteInforme[];
+      }>;
+    }>("consultar_evolucion_patrimonio", {
+      entrada: {
+        mes_inicio: params.mesInicio || null,
+        mes_fin: params.mesFin || null,
+        id_cuenta: params.idCuentaFiltro || null,
+      },
+    });
+
+    return {
+      moneda_base: res.moneda_base,
+      puntos: res.puntos.map((p) => ({
+        mes: p.mes,
+        fecha_cierre: p.fecha_cierre,
+        total: convertirDecimalIPC(p.total),
+        moneda_base: p.moneda_base,
+        tasas_faltantes: p.tasas_faltantes,
+      })),
+      composicion_por_cuenta: res.composicion_por_cuenta.map((cuenta) => ({
+        ...cuenta,
+        saldo_original: decimalIPCRequerido(cuenta.saldo_original),
+        valor_base: convertirDecimalIPC(cuenta.valor_base),
+      })),
+      composicion_por_moneda: res.composicion_por_moneda.map((moneda) => ({
+        ...moneda,
+        valor_base: convertirDecimalIPC(moneda.valor_base),
+      })),
+    };
   }
 
   const meses = listarMesesEntre(params.mesInicio, params.mesFin);
@@ -181,7 +253,7 @@ export async function consultarEvolucionPatrimonio(params: {
     : params.cuentas;
 
   const puntos: PuntoEvolucionPatrimonio[] = meses.map((mes) => {
-    const fechaCierre = ultimoDiaDelMes(mes);
+    const fechaCierre = fechaCierreDelMes(mes);
     let total = 0;
     const faltantes: TasaFaltanteInforme[] = [];
     const vistos = new Set<string>();
@@ -243,28 +315,34 @@ export async function consultarEvolucionMensual(params: {
   tasas: TasaCambioItem[];
 }): Promise<EvolucionMensualResultado> {
   if (enTauri()) {
-    try {
-      const res = await invoke<any>("consultar_evolucion_mensual", {
-        entrada: {
-          mes_inicio: params.mesInicio,
-          mes_fin: params.mesFin,
-          id_cuenta: params.idCuentaFiltro || null,
-        },
-      });
-      if (res && Array.isArray(res.puntos)) {
-        return {
-          moneda_base: res.moneda_base || params.monedaBase,
-          puntos: res.puntos.map((p: any) => ({
-            mes: String(p.mes || "").slice(0, 7),
-            ingresos: p.ingresos === null || p.ingresos === undefined ? null : Number(p.ingresos),
-            gastos: p.gastos === null || p.gastos === undefined ? null : Number(p.gastos),
-            neto: p.neto === null || p.neto === undefined ? null : Number(p.neto),
-            moneda_base: p.moneda_base || res.moneda_base || params.monedaBase,
-            tasas_faltantes: Array.isArray(p.tasas_faltantes) ? p.tasas_faltantes : [],
-          })),
-        };
-      }
-    } catch {}
+    const res = await invoke<{
+      moneda_base: string;
+      puntos: Array<{
+        mes: string;
+        ingresos: DecimalIPC;
+        gastos: DecimalIPC;
+        neto: DecimalIPC;
+        tasas_faltantes: TasaFaltanteInforme[];
+      }>;
+    }>("consultar_evolucion_mensual", {
+      entrada: {
+        mes_inicio: params.mesInicio || null,
+        mes_fin: params.mesFin || null,
+        id_cuenta: params.idCuentaFiltro || null,
+      },
+    });
+
+    return {
+      moneda_base: res.moneda_base,
+      puntos: res.puntos.map((p) => ({
+        mes: p.mes,
+        ingresos: convertirDecimalIPC(p.ingresos),
+        gastos: convertirDecimalIPC(p.gastos),
+        neto: convertirDecimalIPC(p.neto),
+        moneda_base: res.moneda_base,
+        tasas_faltantes: p.tasas_faltantes,
+      })),
+    };
   }
 
   const meses = listarMesesEntre(params.mesInicio, params.mesFin);
@@ -280,7 +358,10 @@ export async function consultarEvolucionMensual(params: {
 
     for (const cuenta of cuentasFiltradas) {
       const todosMovs = params.movimientosPorCuenta[cuenta.id] || [];
-      const movsMes = todosMovs.filter((m) => m.fecha.startsWith(mes));
+      const fechaCierre = fechaCierreDelMes(mes);
+      const movsMes = todosMovs.filter(
+        (m) => m.fecha.startsWith(mes) && m.fecha <= fechaCierre
+      );
 
       for (const mov of movsMes) {
         if (mov.tipo !== "ingreso" && mov.tipo !== "gasto") continue;
