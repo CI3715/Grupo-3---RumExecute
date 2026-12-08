@@ -278,27 +278,49 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
 
   // Verificación de conectividad y sincronización periódica
   useEffect(() => {
-    let enCurso = false;
+    if (
+      estadoLibro !== "listo" ||
+      !contextoLibro ||
+      (usuario && contextoLibro.usuario_id !== usuario.id)
+    ) {
+      return;
+    }
 
-    const chequearConectividadYSincronizar = async (forzarSync = false) => {
-      if (enCurso) return;
+    let cancelado = false;
+    let enCurso = false;
+    let ultimoActivo: boolean | null = null;
+
+    const chequearConectividadYSincronizar = async (
+      forzarSync = false
+    ) => {
+      if (cancelado || enCurso) return;
+
       enCurso = true;
+
       try {
         const activo = await verificarEstadoServidor();
-        let reconectado = false;
-        setServidorOffline((prevOffline) => {
-          if (prevOffline && activo) reconectado = true;
-          return !activo;
-        });
+
+        if (cancelado) return;
+
+        const reconectado = ultimoActivo === false && activo;
+
+        ultimoActivo = activo;
+        setServidorOffline(!activo);
 
         if (activo && usuario && (reconectado || forzarSync)) {
           try {
             await sincronizarCambios();
+
+            if (cancelado) return;
+
             await cargarCuentasTauri();
           } catch (err: any) {
+            if (cancelado) return;
+
             if (err?.message?.includes("venció")) {
-              setUsuario(null);
               setAvisoSesion("Tu sesión venció, inicia sesión de nuevo");
+            } else {
+              console.error("Error en sincronización periódica:", err);
             }
           }
         }
@@ -307,17 +329,38 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const intervaloPing = setInterval(() => chequearConectividadYSincronizar(false), 4000);
-    const intervaloSync = setInterval(() => chequearConectividadYSincronizar(true), 5 * 60 * 1000);
-    const alVolverRed = () => chequearConectividadYSincronizar(true);
+    const intervaloPing = setInterval(
+      () => void chequearConectividadYSincronizar(false),
+      4000
+    );
+
+    const intervaloSync = setInterval(
+      () => void chequearConectividadYSincronizar(true),
+      5 * 60 * 1000
+    );
+
+    const alVolverRed = () => {
+      void chequearConectividadYSincronizar(true);
+    };
+
     window.addEventListener("online", alVolverRed);
 
     return () => {
+      cancelado = true;
+
       clearInterval(intervaloPing);
       clearInterval(intervaloSync);
+
       window.removeEventListener("online", alVolverRed);
     };
-  }, [usuario, cargarCuentasTauri, setUsuario, setAvisoSesion]);
+  }, [
+    usuario?.id,
+    estadoLibro,
+    contextoLibro?.usuario_id,
+    contextoLibro?.generacion,
+    cargarCuentasTauri,
+    setAvisoSesion,
+  ]);
 
   const handleSincronizacionGlobal = useCallback(async () => {
     setSincronizandoGlobal(true);
