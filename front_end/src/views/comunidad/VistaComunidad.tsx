@@ -1,9 +1,10 @@
 "use client";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { DatosUsuario } from "../../services/authService";
 import { MonedaItem } from "../../types/tasas";
 import { CuentaItem } from "../cuentas/ListaCuentas";
 import { formatearMonto } from "../../utils/formato";
+import { useAuth } from "../../context/AuthContext";
 import {
   CuentaPorGrupo,
   PartePendienteLocal,
@@ -96,6 +97,10 @@ export default function VistaComunidad({
   const [valoresCustom, setValoresCustom] = useState<Record<string, string>>({});
   const [guardandoGasto, setGuardandoGasto] = useState(false);
   const [confirmandoGasto, setConfirmandoGasto] = useState(false);
+  const { contextoLibro, estadoLibro } = useAuth();
+
+  const generacionActualRef = useRef<number | undefined>(undefined);
+  generacionActualRef.current = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
 
   // Estado de Sincronización, Cuenta por Grupo, Categoría por Grupo, Pendientes y Cola Offline
   const [cuentaElegidaGrupo, setCuentaElegidaGrupo] = useState<CuentaPorGrupo | null>(null);
@@ -110,20 +115,52 @@ export default function VistaComunidad({
   const cacheKeySocial = usuario ? `cuentas_claras_cache_social_${usuario.id}` : null;
 
   const refrescarEstadoLocalSync = useCallback(async (grupoIdActual?: string) => {
-    const [pend, cola] = await Promise.all([listarPartesPendientes(), listarColaOffline()]);
+    const generacionOperacion =
+      estadoLibro === "listo" &&
+      contextoLibro &&
+      usuario &&
+      contextoLibro.usuario_id === usuario.id
+        ? contextoLibro.generacion
+        : undefined;
+
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && generacionOperacion === undefined) {
+      return;
+    }
+
+    const [pend, cola] = await Promise.all([
+      listarPartesPendientes(generacionOperacion),
+      listarColaOffline(generacionOperacion),
+    ]);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
+
     setPartesPendientes(pend);
     setColaOffline(cola);
     setRechazosCola(obtenerRechazosColaLocal());
     setUltimaSync(obtenerUltimaSincronizacion());
     if (grupoIdActual) {
-      const c = await obtenerCuentaGrupo(grupoIdActual);
+      const c = await obtenerCuentaGrupo(grupoIdActual, generacionOperacion);
+
+      if (enTauri && generacionActualRef.current !== generacionOperacion) {
+        return;
+      }
+
       setCuentaElegidaGrupo(c);
       setCategoriaGrupoId(obtenerCategoriaGrupoLocal(grupoIdActual));
     }
     listarCategoriasArbol()
       .then((lista) => setCategoriasArbolGasto(lista.filter((c) => c.tipo === "gasto" && !c.archivada)))
       .catch(() => {});
-  }, []);
+  }, [
+    usuario?.id,
+    estadoLibro,
+    contextoLibro?.generacion,
+    contextoLibro?.usuario_id,
+  ]);
 
   const cargarDatos = useCallback(async () => {
     if (!usuario) return;
@@ -151,10 +188,20 @@ export default function VistaComunidad({
   const handleSincronizar = useCallback(
     async (silencioso = false) => {
       if (!usuario) return;
+
+      const generacionOperacion = estadoLibro === "listo" && contextoLibro?.usuario_id === usuario.id
+          ? contextoLibro.generacion : undefined;
+
+      const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+      if (enTauri && generacionOperacion === undefined) {
+        return;
+      }
+
       setSincronizando(true);
       if (!silencioso) setAviso(null);
       try {
-        const res = await sincronizarCambios();
+        const res = await sincronizarCambios(generacionOperacion);
         await refrescarEstadoLocalSync(grupoActivo?.id);
         if (grupoActivo?.id && (res.operaciones_offline_despachadas > 0 || res.eventos_aplicados > 0)) {
           try {
@@ -197,7 +244,15 @@ export default function VistaComunidad({
         setSincronizando(false);
       }
     },
-    [usuario, grupoActivo?.id, refrescarEstadoLocalSync, onSesionVencida]
+    [
+      usuario,
+      grupoActivo?.id,
+      refrescarEstadoLocalSync,
+      onSesionVencida,
+      estadoLibro,
+      contextoLibro?.generacion,
+      contextoLibro?.usuario_id,
+    ]
   );
 
   useEffect(() => {
@@ -240,8 +295,21 @@ export default function VistaComunidad({
   }, [servidorOffline]);
 
   const abrirGrupo = async (grupoId: string) => {
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    const generacionOperacion = estadoLibro === "listo" && contextoLibro && usuario &&
+      contextoLibro.usuario_id === usuario.id ? contextoLibro.generacion : undefined;
+
+    if (enTauri && generacionOperacion === undefined) return;
+
     setAviso(null);
-    const cuentaAsig = await obtenerCuentaGrupo(grupoId);
+
+    const cuentaAsig = await obtenerCuentaGrupo(grupoId, generacionOperacion);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
+
     setCuentaElegidaGrupo(cuentaAsig);
 
     if (typeof window !== "undefined" && usuario) {
@@ -589,8 +657,39 @@ export default function VistaComunidad({
                           const cid = e.target.value;
                           if (!cid) return;
                           await ejecutarAccion(async () => {
-                            await elegirCuentaGrupo(p.grupo_id, cid, p.moneda);
+                            const generacionOperacion =
+                              estadoLibro === "listo" &&
+                              contextoLibro &&
+                              usuario &&
+                              contextoLibro.usuario_id === usuario.id
+                                ? contextoLibro.generacion
+                                : undefined;
+                          
+                            const enTauri =
+                              typeof window !== "undefined" &&
+                              "__TAURI_INTERNALS__" in window;
+                          
+                            if (enTauri && generacionOperacion === undefined) {
+                              throw new Error("El libro todavía no está preparado.");
+                            }
+                          
+                            await elegirCuentaGrupo(
+                              p.grupo_id,
+                              cid,
+                              p.moneda,
+                              generacionOperacion
+                            );
+                          
+                            if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                              return;
+                            }
+                          
                             await refrescarEstadoLocalSync(grupoActivo?.id);
+                          
+                            if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                              return;
+                            }
+                          
                             setAviso({
                               tipo: "exito",
                               texto: `Cuenta asignada a '${p.nombre_grupo}' y gasto aplicado.`,
@@ -1009,10 +1108,43 @@ export default function VistaComunidad({
                     const nuevaCuentaId = e.target.value;
                     if (!nuevaCuentaId) return;
                     await ejecutarAccion(async () => {
-                      const res = await elegirCuentaGrupo(grupoActivo.id, nuevaCuentaId, grupoActivo.moneda);
+                      const generacionOperacion =
+                        estadoLibro === "listo" &&
+                        contextoLibro &&
+                        usuario &&
+                        contextoLibro.usuario_id === usuario.id
+                          ? contextoLibro.generacion
+                          : undefined;
+                    
+                      const enTauri =
+                        typeof window !== "undefined" &&
+                        "__TAURI_INTERNALS__" in window;
+                    
+                      if (enTauri && generacionOperacion === undefined) {
+                        throw new Error("El libro todavía no está preparado.");
+                      }
+                    
+                      const res = await elegirCuentaGrupo(
+                        grupoActivo.id,
+                        nuevaCuentaId,
+                        grupoActivo.moneda,
+                        generacionOperacion
+                      );
+                    
+                      if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                        return;
+                      }
+                    
                       await refrescarEstadoLocalSync(grupoActivo.id);
+                    
+                      if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                        return;
+                      }
+                    
                       const nombreCta =
-                        cuentasPersonales.find((c) => c.id === nuevaCuentaId)?.nombre || nuevaCuentaId;
+                        cuentasPersonales.find((c) => c.id === nuevaCuentaId)?.nombre ||
+                        nuevaCuentaId;
+                    
                       setAviso({
                         tipo: "exito",
                         texto:

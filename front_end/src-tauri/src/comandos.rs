@@ -902,6 +902,7 @@ pub fn elegir_cuenta_grupo(
 pub async fn sincronizar_cambios(
     repositorio: State<'_, Mutex<EstadoLibros>>,
     coordinador: State<'_, CoordinadorSesion>,
+    generacion_libro: u64,
 ) -> Result<ResultadoSincronizacionDto, String> {
     let _permiso = coordinador.bloqueo.read().await;
 
@@ -909,14 +910,16 @@ pub async fn sincronizar_cambios(
     let token = crate::infraestructura::cliente_auth::obtener_token_keyring()?
         .ok_or_else(|| "No hay una sessión activa.".to_string())?;
 
-    // Capturar la generación de la sincronización
+    // Verificar que la solicitud pertenece al libro esperado.
     let generacion_inicial = {
         let estado = repositorio
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
 
+        estado.verificar_generacion(generacion_libro)?;
         estado.repositorio()?;
-        estado.generacion()
+
+        generacion_libro
     };
 
     // Despachar la cola offline del mismo perfil
@@ -1075,6 +1078,7 @@ async fn despachar_cola_offline_interno(
 pub async fn despachar_cola_offline(
     repositorio: State<'_, Mutex<EstadoLibros>>,
     coordinador: State<'_, CoordinadorSesion>,
+    generacion_libro: u64,
 ) -> Result<ResultadoDespachoColaDto, String> {
     let _permiso = coordinador.bloqueo.read().await;
 
@@ -1086,8 +1090,10 @@ pub async fn despachar_cola_offline(
             .lock()
             .map_err(|e| format!("No se pudo acceder a la BD local: {e}"))?;
 
+        estado.verificar_generacion(generacion_libro)?;
         estado.repositorio()?;
-        estado.generacion()
+
+        generacion_libro
     };
 
     despachar_cola_offline_interno(

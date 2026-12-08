@@ -336,11 +336,13 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const generacionSync = contextoLibro.generacion;
+
     let cancelado = false;
 
     const sincronizarGrupos = async () => {
       try {
-        await sincronizarCambios();
+        await sincronizarCambios(generacionSync);
 
         // No recargar datos si cambió el usuario o el libro.
         if (cancelado) return;
@@ -405,7 +407,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
 
         if (activo && usuario && (reconectado || forzarSync)) {
           try {
-            await sincronizarCambios();
+            await sincronizarCambios(contextoLibro!.generacion);
 
             if (cancelado) return;
 
@@ -506,7 +508,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
 
       if (usuario && !servidorOffline) {
         try {
-          const resGrupos = await sincronizarCambios();
+          const resGrupos = await sincronizarCambios(generacionOperacion);
 
           if (!sigueVigente()) return;
 

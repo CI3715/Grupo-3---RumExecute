@@ -331,17 +331,24 @@ function aplicarPartesEnLibroLocalWeb(
 // 1. Cuenta del Grupo en el Libro Personal (Sección 2.2 / INV-18)
 // ============================================================================
 
-export async function obtenerCuentaGrupo(grupoId: string): Promise<CuentaPorGrupo | null> {
+export async function obtenerCuentaGrupo(
+  grupoId: string,
+  generacionLibro?: number
+): Promise<CuentaPorGrupo | null> {
   if (enTauri()) {
-    try {
-      const res = await invoke<CuentaPorGrupo | null>("obtener_cuenta_grupo", { grupoId }).catch(() =>
-        invoke<CuentaPorGrupo | null>("obtener_cuenta_grupo", { grupo_id: grupoId })
-      );
-      if (res) return res;
-    } catch {
-      // Fallback a almacenamiento local
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    return await invoke<CuentaPorGrupo | null>(
+      "obtener_cuenta_grupo",
+      {
+        grupoId,
+        generacionLibro,
+      }
+    );
   }
+
   const mapa = leerCuentasPorGrupoLocal();
   return mapa[grupoId] || null;
 }
@@ -349,35 +356,25 @@ export async function obtenerCuentaGrupo(grupoId: string): Promise<CuentaPorGrup
 export async function elegirCuentaGrupo(
   grupoId: string,
   cuentaId: string,
-  monedaGrupo: string
+  monedaGrupo: string,
+  generacionLibro?: number
 ): Promise<ResultadoElegirCuenta> {
   const ahora = new Date().toISOString();
 
   if (enTauri()) {
-    try {
-      const res = await invoke<ResultadoElegirCuenta>("elegir_cuenta_grupo", {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    return await invoke<ResultadoElegirCuenta>(
+      "elegir_cuenta_grupo",
+      {
         grupoId,
         cuentaId,
         moneda: monedaGrupo,
-      }).catch(() =>
-        invoke<ResultadoElegirCuenta>("elegir_cuenta_grupo", {
-          grupo_id: grupoId,
-          cuenta_id: cuentaId,
-          moneda: monedaGrupo,
-        })
-      );
-      const mapa = leerCuentasPorGrupoLocal();
-      mapa[grupoId] = {
-        grupo_id: grupoId,
-        cuenta_id_personal: cuentaId,
-        moneda: monedaGrupo,
-        actualizado_en: ahora,
-      };
-      guardarCuentasPorGrupoLocal(mapa);
-      return res;
-    } catch {
-      // Fallback a lógica local web si el comando falla
-    }
+        generacionLibro,
+      }
+    );
   }
 
   // Guardar elección en el dispositivo (INV-16 / INV-18)
@@ -418,15 +415,26 @@ export async function elegirCuentaGrupo(
   };
 }
 
-export async function listarPartesPendientes(): Promise<PartePendienteLocal[]> {
+export async function listarPartesPendientes(
+  generacionLibro?: number
+): Promise<PartePendienteLocal[]> {
   if (enTauri()) {
-    try {
-      const res = await invoke<PartePendienteLocal[]>("listar_partes_pendientes");
-      if (Array.isArray(res)) return res;
-    } catch {
-      // Fallback
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const res = await invoke<PartePendienteLocal[]>(
+      "listar_partes_pendientes",
+      { generacionLibro }
+    );
+
+    if (!Array.isArray(res)) {
+      throw new Error("Respuesta inválida al consultar partes pendientes.");
+    }
+
+    return res;
   }
+
   return leerPartesPendientesLocal();
 }
 
@@ -434,15 +442,26 @@ export async function listarPartesPendientes(): Promise<PartePendienteLocal[]> {
 // 2. Cola de Gastos de Grupo sin Conexión (Sección 2.5 / RNF-17 / ESC-09)
 // ============================================================================
 
-export async function listarColaOffline(): Promise<OperacionGastoOffline[]> {
+export async function listarColaOffline(
+  generacionLibro?: number
+): Promise<OperacionGastoOffline[]> {
   if (enTauri()) {
-    try {
-      const res = await invoke<OperacionGastoOffline[]>("listar_cola_offline");
-      if (Array.isArray(res)) return res;
-    } catch {
-      // Fallback
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const res = await invoke<OperacionGastoOffline[]>(
+      "listar_cola_offline",
+      { generacionLibro }
+    );
+
+    if (!Array.isArray(res)) {
+      throw new Error("Respuesta inválida al consultar la cola offline.");
+    }
+
+    return res;
   }
+
   return leerColaOfflineLocal();
 }
 
@@ -496,17 +515,27 @@ export async function encolarGastoOffline(entrada: {
   return nuevaOp;
 }
 
-export async function despacharColaOffline(): Promise<{
+export async function despacharColaOffline(
+  generacionLibro?: number
+): Promise<{
   exitosas: number;
   rechazos: RechazoColaOffline[];
 }> {
   if (enTauri()) {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
     try {
-      const res = await invoke<{ total_procesadas: number; exitosas: number; con_error: number }>(
-        "despachar_cola_offline"
-      );
+      const res = await invoke<{
+        total_procesadas: number;
+        exitosas: number;
+        con_error: number;
+      }>("despachar_cola_offline", {
+        generacionLibro,
+      });
       // Si alguna quedó en estado ERROR en SQLite, extraerla como rechazo y limpiarla para no bloquear
-      const colaRestante = await listarColaOffline();
+      const colaRestante = await listarColaOffline(generacionLibro);
       const rechazosTauri: RechazoColaOffline[] = colaRestante
         .filter((op) => op.estado === "ERROR")
         .map((op) => ({
@@ -599,9 +628,15 @@ export async function despacharColaOffline(): Promise<{
 // 3. Sincronización de Cambios por Cursor (Sección 2.1, 2.3, 2.4)
 // ============================================================================
 
-export async function sincronizarCambios(): Promise<ResultadoSincronizacion> {
+export async function sincronizarCambios(
+  generacionLibro?: number
+): Promise<ResultadoSincronizacion> {
+  if (enTauri() && generacionLibro === undefined) {
+    throw new Error("El libro todavía no está preparado.");
+  }
+
   // 1. Si hay operaciones en la cola offline, enviarlas primero en orden (Sección 2.5)
-  const despacho = await despacharColaOffline();
+  const despacho = await despacharColaOffline(generacionLibro);
 
   if (enTauri()) {
     try {
@@ -619,7 +654,9 @@ export async function sincronizarCambios(): Promise<ResultadoSincronizacion> {
           nuevo_cursor: number;
           quedan_mas: boolean;
           operaciones_offline_despachadas: number;
-        }>("sincronizar_cambios");
+        }>("sincronizar_cambios", {
+          generacionLibro,
+        });
 
         totalAplicados += res.eventos_aplicados;
         totalPendientes = res.partes_pendientes;
