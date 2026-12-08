@@ -205,7 +205,11 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
     const generacionConsulta = contextoLibro?.generacion;
 
     try {
-      const lista = await listarHistorialTasas();
+      const lista = await listarHistorialTasas(
+        undefined,
+        undefined,
+        generacionConsulta
+      );
 
       // Descartar resultados de un libro anterior.
       if (

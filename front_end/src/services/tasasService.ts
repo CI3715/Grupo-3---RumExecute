@@ -278,49 +278,67 @@ export async function eliminarTasa(idTasa: string): Promise<void> {
   }
 }
 
-export async function listarHistorialTasas(origen?: string, destino?: string): Promise<TasaCambioItem[]> {
+export async function listarHistorialTasas(
+  origen?: string,
+  destino?: string,
+  generacionLibro?: number
+): Promise<TasaCambioItem[]> {
   let tasas: TasaCambioItem[] = [];
-  if (enTauri()) {
-    try {
-      const res = await invoke<any>("listar_historial_tasas", {
-        entrada: { origen: origen || "", destino: destino || "" },
-      })
-      .catch(() => invoke<any>("listar_historial_tasas", { origen, destino }))
-      .catch(() => invoke<any>("listar_tasas"));
 
-      if (Array.isArray(res)) {
-        tasas = res.map((t: any) => ({
-          id: t.id,
-          origen: t.origen,
-          destino: t.destino,
-          valor: Number(t.valor),
-          fecha_vigencia: t.fecha_vigencia,
-          fuente: t.fuente || "Manual",
-          momento_registro: t.momento_registro,
-          eliminada: Boolean(t.eliminada),
-        }));
-      }
-    } catch {
-      tasas = obtenerTasasLocales();
+  if (enTauri()) {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const res = await invoke<any[]>("listar_historial_tasas", {
+      entrada: {
+        origen: origen || "",
+        destino: destino || "",
+      },
+      generacionLibro,
+    });
+
+    if (!Array.isArray(res)) {
+      throw new Error("Respuesta inválida al consultar tasas.");
+    }
+
+    tasas = res.map((t: any) => ({
+      id: t.id,
+      origen: t.origen,
+      destino: t.destino,
+      valor: Number(t.valor),
+      fecha_vigencia: t.fecha_vigencia,
+      fuente: t.fuente || "Manual",
+      momento_registro: t.momento_registro,
+      eliminada: Boolean(t.eliminada),
+    }));
   } else {
+    // Versión web: mantener almacenamiento local.
     tasas = obtenerTasasLocales();
   }
 
-  // Filtrar tasas activas (no eliminadas) si el backend incluye tasas marcadas como eliminadas
-  tasas = tasas.filter(t => !t.eliminada);
+  tasas = tasas.filter((t) => !t.eliminada);
 
   if (origen && destino) {
-    tasas = tasas.filter(t => (t.origen === origen && t.destino === destino) || (t.origen === destino && t.destino === origen));
+    tasas = tasas.filter(
+      (t) =>
+        (t.origen === origen && t.destino === destino) ||
+        (t.origen === destino && t.destino === origen)
+    );
   } else if (origen) {
-    tasas = tasas.filter(t => t.origen === origen || t.destino === origen);
+    tasas = tasas.filter(
+      (t) => t.origen === origen || t.destino === origen
+    );
   }
 
   return tasas.sort((a, b) => {
     if (a.fecha_vigencia !== b.fecha_vigencia) {
       return b.fecha_vigencia.localeCompare(a.fecha_vigencia);
     }
-    return (b.momento_registro || "").localeCompare(a.momento_registro || "");
+
+    return (b.momento_registro || "").localeCompare(
+      a.momento_registro || ""
+    );
   });
 }
 
