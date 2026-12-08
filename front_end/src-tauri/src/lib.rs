@@ -39,9 +39,11 @@ fn greet(name: &str) -> String {
 #[tauri::command]
 async fn ping_servidor() -> Result<PingResult, String> {
     let inicio = Instant::now();
-    let url = "http://127.0.0.1:8000/ping";
+    let base_url = option_env!("CUENTAS_CLARAS_API_URL")
+        .unwrap_or("https://grupo-3-rumexecute.onrender.com");
+    let url = format!("{}/ping", base_url.trim_end_matches('/'));
 
-    let response = reqwest::get(url)
+    let response = reqwest::get(&url)
         .await
         .map_err(|e| format!("No se pudo conectar con el servidor backend en {}. Asegúrese de que el servidor esté activo. Detalle: {}", url, e))?;
 

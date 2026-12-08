@@ -9,7 +9,11 @@ use super::cliente_auth::{borrar_token_keyring, obtener_token_keyring};
 use super::sqlite_repo::{EventoServidorRecibido, OperacionGastoOffline};
 
 fn obtener_url_base_backend() -> String {
-    env::var("BACKEND_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string())
+    env::var("BACKEND_URL").unwrap_or_else(|_| {
+        option_env!("CUENTAS_CLARAS_API_URL")
+            .unwrap_or("https://grupo-3-rumexecute.onrender.com")
+            .to_string()
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
