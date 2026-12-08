@@ -71,23 +71,31 @@ export function obtenerFechaHoyISO(): string {
   return `${year}-${month}-${day}`;
 }
 
-export async function listarMonedas(): Promise<MonedaItem[]> {
+export async function listarMonedas(
+  generacionLibro?: number
+): Promise<MonedaItem[]> {
   if (enTauri()) {
-    try {
-      const res = await invoke<any>("listar_monedas");
-      if (Array.isArray(res) && res.length > 0) {
-        return res.map((m: any) => ({
-          codigo: m.codigo,
-          nombre: m.nombre,
-          simbolo: m.simbolo,
-          decimales: Number(m.decimales ?? 2),
-          es_fabrica: ["VES", "USD", "EUR", "USDT"].includes(m.codigo),
-        }));
-      }
-    } catch {
-      // Fallback
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const res = await invoke<any[]>("listar_monedas", {
+      generacionLibro,
+    });
+
+    if (!Array.isArray(res)) {
+      throw new Error("Respuesta inválida al consultar monedas.");
+    }
+
+    return res.map((m: any) => ({
+      codigo: m.codigo,
+      nombre: m.nombre,
+      simbolo: m.simbolo,
+      decimales: Number(m.decimales ?? 2),
+      es_fabrica: ["VES", "USD", "EUR", "USDT"].includes(m.codigo),
+    }));
   }
+
   return obtenerMonedasLocales();
 }
 

@@ -168,7 +168,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
     const generacionConsulta = contextoLibro?.generacion;
 
     try {
-      const lista = await listarMonedas();
+      const lista = await listarMonedas(generacionConsulta);
       const base = await obtenerMonedaBase();
 
       // Ignorar respuestas de un libro anterior.
