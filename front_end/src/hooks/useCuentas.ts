@@ -453,6 +453,17 @@ export function useCuentas() {
       }
     }
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        const errorObj = {
+          campo: "general",
+          mensaje: "El libro todavía no está preparado.",
+        };
+        setErrorValidacion(errorObj);
+        throw errorObj;
+      }
+
+      const generacionOperacion = generacionLibro;
+
       try {
         const payloadRust = {
           id_cuenta: entrada.id_cuenta,
@@ -465,14 +476,31 @@ export function useCuentas() {
         const resultado = await invoke<{
           movimiento: unknown;
           avisos_presupuesto?: AvisoPresupuestoRust[];
-        }>("registrar_movimiento_con_avisos", { entrada: payloadRust });
+        }>("registrar_movimiento_con_avisos", {
+          entrada: payloadRust,
+          generacionLibro: generacionOperacion,
+        });
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         const avisosMapeados = mapearAvisosPresupuestoTauri(resultado?.avisos_presupuesto);
         if (avisosMapeados.length > 0 && onAvisosPresupuesto) {
           onAvisosPresupuesto(avisosMapeados);
         }
         await cargarCuentasTauri();
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         return true;
       } catch (err: any) {
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         const errorObj = {
           campo: err?.Validacion?.campo || err?.campo || "monto",
           mensaje: extraerMensajeErrorTauri(err) || "Error al registrar el movimiento",
