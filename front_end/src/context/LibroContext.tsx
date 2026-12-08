@@ -101,7 +101,7 @@ interface LibroContextValue {
 const LibroContext = createContext<LibroContextValue | null>(null);
 
 export function LibroProvider({ children }: { children: React.ReactNode }) {
-  const { usuario, setUsuario, setAvisoSesion } = useAuth();
+  const { usuario, setUsuario, setAvisoSesion, estadoLibro, contextoLibro } = useAuth();
   const [servidorOffline, setServidorOffline] = useState(false);
   const [sincronizandoGlobal, setSincronizandoGlobal] = useState(false);
   const [avisoGlobal, setAvisoGlobal] = useState<AvisoGlobal | null>(null);
@@ -193,17 +193,40 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
     ]);
   }, [cargarCuentasTauri, cargarCategoriasTauri, cargarMonedasYBase, cargarTasas]);
 
-  // Carga inicial + sincronización automática entre dispositivos si hay destino configurado
+  // Cargar datos solo cuando Rust haya preparado el libro activo.
   useEffect(() => {
-    recargarTodoLibro();
-    obtenerConfiguracionSync()
-      .then((cfg) => {
-        if (cfg?.configurado) {
-          return sincronizarTodosLosDestinos().then(() => recargarTodoLibro());
+    if (estadoLibro !== "listo" || !contextoLibro) {
+      return;
+    }
+
+    let cancelado = false;
+
+    const iniciarLibro = async () => {
+      await recargarTodoLibro();
+
+      if (cancelado) return;
+
+      try {
+        const configuracion = await obtenerConfiguracionSync();
+
+        if (cancelado || !configuracion?.configurado) return;
+
+        await sincronizarTodosLosDestinos();
+
+        if (!cancelado) {
+          await recargarTodoLibro();
         }
-      })
-      .catch(() => {});
-  }, [recargarTodoLibro]);
+      } catch (error) {
+        console.error("Error en sincronización inicial:", error);
+      }
+    };
+
+    void iniciarLibro();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [recargarTodoLibro, estadoLibro, contextoLibro?.generacion]);
 
   // Sincronización automática inicial de grupos si hay sesión activa
   useEffect(() => {
