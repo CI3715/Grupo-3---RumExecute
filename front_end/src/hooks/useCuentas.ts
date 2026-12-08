@@ -7,6 +7,7 @@ import { EntradaCuentaForm, ErrorValidacion } from "../components/modals/ModalNu
 import { EntradaMovimientoForm } from "../components/modals/ModalNuevoMovimiento";
 import { EntradaCorreccionForm, MovimientoItem } from "../components/modals/ModalCorregirMovimiento";
 import { DetalleCuentaData } from "../views/cuentas/DetalleCuenta";
+import { useAuth } from "../context/AuthContext";
 import {
   AvisoCrucePresupuesto,
   AvisoPresupuestoRust,
@@ -48,6 +49,8 @@ export function useCuentas() {
   const [categoriasGasto, setCategoriasGasto] = useState<string[]>(CATEGORIAS_GASTO);
   const [categoriasIngreso, setCategoriasIngreso] = useState<string[]>(CATEGORIAS_INGRESO);
   const [errorValidacion, setErrorValidacion] = useState<ErrorValidacion | null>(null);
+  const { contextoLibro, estadoLibro } = useAuth();
+  const generacionLibro = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
   // Hidratación del libro personal local del dispositivo (INV-16 / RES-02: independiente de la sesión de usuario)
   const recargarLibroLocalWeb = useCallback(() => {
     if (enTauri() || typeof window === "undefined") return;
@@ -128,16 +131,24 @@ export function useCuentas() {
   }, [hidratado, cuentas, saldosIniciales, movimientosPorCuenta, categoriasGasto, categoriasIngreso]);
   const cargarCuentasTauri = useCallback(async () => {
     if (!enTauri()) return;
+    if (generacionLibro === undefined) return;
+
+    const generacionConsulta = generacionLibro;
+
     try {
-      const res = await invoke<ResumenCuentasRust>("listar_cuentas");
+      const res = await invoke<ResumenCuentasRust>("listar_cuentas", {
+        generacionLibro: generacionConsulta,
+      });
       if (!res?.cuentas) return;
       const mapaSaldos: Record<string, number> = {};
       const mapaMovs: Record<string, MovimientoItem[]> = {};
       const detalles = await Promise.all(
         res.cuentas.map(async (c) => {
           try {
-            const d = await invoke<any>("obtener_detalle_cuenta", { idCuenta: c.id })
-              .catch(() => invoke<any>("obtener_detalle_cuenta", { id_cuenta: c.id }));
+            const d = await invoke<any>("obtener_detalle_cuenta", {
+              idCuenta: c.id,
+              generacionLibro: generacionConsulta,
+            });
             return { id: c.id, detalle: d };
           } catch {
             return { id: c.id, detalle: null };
@@ -213,18 +224,22 @@ export function useCuentas() {
           cantidad_cuentas: cuentasMoneda.length,
         };
       });
-      setSaldosIniciales((prev) => ({ ...mapaSaldos, ...prev }));
-      setMovimientosPorCuenta((prev) => ({ ...prev, ...mapaMovs }));
+      setSaldosIniciales(mapaSaldos);
+      setMovimientosPorCuenta(mapaMovs);
       setCuentas(nuevasCuentas);
       setSubtotales(nuevosSubtotales);
     } catch (e) {
       console.error("Error al cargar cuentas de Tauri:", e);
     }
-  }, []);
+  }, [generacionLibro]);
   const cargarCategoriasTauri = useCallback(async () => {
     if (!enTauri()) return;
+    if (generacionLibro === undefined) return;
+
     try {
-      const res = await invoke<any>("listar_categorias");
+      const res = await invoke<any>("listar_categorias", {
+        generacionLibro,
+      });
       if (res) {
         if (Array.isArray(res)) {
           const gastos = res
@@ -247,7 +262,7 @@ export function useCuentas() {
     } catch (e) {
       console.error("Error al cargar categorías de Tauri:", e);
     }
-  }, []);
+  }, [generacionLibro]);
   const handleCrearCuenta = async (entrada: EntradaCuentaForm): Promise<boolean> => {
     setErrorValidacion(null);
     if (enTauri()) {
