@@ -361,22 +361,60 @@ export function useCuentas() {
       throw err;
     }
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        const errorObj = {
+          campo: "categoria",
+          mensaje: "El libro todavía no está preparado.",
+        };
+        setErrorValidacion(errorObj);
+        throw errorObj;
+      }
+    
+      const generacionOperacion = generacionLibro;
+    
       try {
         await invoke("crear_categoria", {
-          entrada: { nombre: nombreLimpio, tipo: entrada.tipo },
+          entrada: {
+            nombre: nombreLimpio,
+            tipo: entrada.tipo,
+          },
+          generacionLibro: generacionOperacion,
         });
-        await cargarCategoriasTauri();
-        if (entrada.tipo === "gasto") {
-          setCategoriasGasto((prev) => (prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]));
-        } else {
-          setCategoriasIngreso((prev) => (prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]));
+      
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
         }
+      
+        await cargarCategoriasTauri();
+      
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+      
+        if (entrada.tipo === "gasto") {
+          setCategoriasGasto((prev) =>
+            prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]
+          );
+        } else {
+          setCategoriasIngreso((prev) =>
+            prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]
+          );
+        }
+      
         return true;
       } catch (err: any) {
+        // No mostrar errores procedentes de una sesión anterior.
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+      
         const errorObj = {
           campo: err?.campo || "categoria",
-          mensaje: err?.mensaje || (typeof err === "string" ? err : "Error al crear la categoría"),
+          mensaje:
+            err?.mensaje ||
+            (typeof err === "string" ? err : "Error al crear la categoría"),
         };
+      
         setErrorValidacion(errorObj);
         throw errorObj;
       }
