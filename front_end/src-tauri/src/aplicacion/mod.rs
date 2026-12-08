@@ -44,6 +44,7 @@ pub mod asignar_cuenta_grupo;
 pub mod sincronizar_cambios;
 pub mod sugerir_categoria;
 pub mod cola_offline;
+pub mod consultar_evolucion_mensual;
 
 #[cfg(test)]
 mod pruebas_entrega4;
