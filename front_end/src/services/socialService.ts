@@ -67,7 +67,7 @@ export interface EntradaRegistrarGastoGrupo {
   participantes: string[];
   valores?: Record<string, number>;
 }
-const BACKEND_URL = "http://127.0.0.1:8000";
+const BACKEND_URL = process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com";
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 function headersAuth(): Record<string, string> {
   const token = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_TOKEN) : null;

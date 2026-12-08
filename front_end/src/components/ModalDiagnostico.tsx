@@ -36,7 +36,8 @@ export default function ModalDiagnostico({ isOpen, onClose }: ModalDiagnosticoPr
         resultado = await invoke<PingResult>("ping_servidor");
       } else {
         const tInicio = performance.now();
-        const res = await fetch("http://localhost:8000/ping");
+        const apiBase = process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com";
+        const res = await fetch(`${apiBase}/ping`);
         const tFin = performance.now();
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
@@ -109,7 +110,7 @@ export default function ModalDiagnostico({ isOpen, onClose }: ModalDiagnosticoPr
           {error && (
             <div className="alert-box">
               <strong>No se pudo conectar:</strong> {error}. Asegúrate de tener el servidor encendido en{" "}
-              <code>http://127.0.0.1:8000</code>.
+              <code>{process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com"}</code>.
             </div>
           )}
         </div>

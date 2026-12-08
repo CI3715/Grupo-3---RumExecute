@@ -22,7 +22,7 @@ export interface EntradaLogin {
   correo: string;
   contrasena: string;
 }
-const BACKEND_URL = "http://127.0.0.1:8000";
+const BACKEND_URL = process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com";
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 const STORAGE_KEY_USUARIO = "cuentas_claras_session_user";
 const MSG_SIN_CONEXION = "Sin conexión con el servidor. Tu libro personal sigue funcionando normalmente.";
