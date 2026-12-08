@@ -1,6 +1,6 @@
 "use client";
 
-import { NOMBRES_MONEDA } from "../utils/formato";
+import { NOMBRES_MONEDA } from "../../utils/formato";
 
 export interface SubtotalMoneda {
   moneda: string;

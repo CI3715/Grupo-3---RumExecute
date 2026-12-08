@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { downloadDir, join } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../../context/AuthContext";
 import {
   DestinoSyncItem,
   InformeSincronizacionDispositivos,
@@ -18,7 +18,7 @@ import {
   listarDestinosSync,
   sincronizarDestinoEspecifico,
   sincronizarTodosLosDestinos,
-} from "../services/respaldoService";
+} from "../../services/respaldoService";
 
 interface VistaRespaldoProps {
   onLibroActualizado: () => Promise<void> | void;

@@ -8,8 +8,8 @@ import {
   formatearRutaCategoria,
   listarCategoriasArbol,
   sugerirCategoriaLocal,
-} from "../services/presupuestosService";
-import SelectorEmoji from "./SelectorEmoji";
+} from "../../services/presupuestosService";
+import SelectorEmoji from "../ui/SelectorEmoji";
 import {
   CATEGORIAS_GASTO,
   CATEGORIAS_INGRESO,
@@ -18,7 +18,7 @@ import {
   formatearMonto,
   normalizarMontoInput,
   completarDecimalesOnBlur,
-} from "../utils/formato";
+} from "../../utils/formato";
 
 export interface EntradaMovimientoForm {
   id_cuenta: string;

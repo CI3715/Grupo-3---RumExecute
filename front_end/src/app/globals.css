@@ -171,6 +171,10 @@ input, select { font-family: inherit; outline: none; }
 .equation-bar { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--bg-app); border-radius: 10px; border: 1px solid var(--border-subtle); flex-wrap: wrap; gap: 8px; }
 
 input[type="password"]::-ms-reveal,
-input[type="password"]::-ms-clear {
-  display: none;
+input[type="password"]::-ms-clear,
+input[type="password"]::-webkit-caps-lock-indicator,
+input[type="password"]::-webkit-credentials-auto-fill-button {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }

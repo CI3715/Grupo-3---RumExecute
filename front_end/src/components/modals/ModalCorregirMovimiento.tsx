@@ -5,7 +5,7 @@ import {
   SIMBOLOS_MONEDA,
   normalizarMontoInput,
   completarDecimalesOnBlur,
-} from "../utils/formato";
+} from "../../utils/formato";
 
 export interface MovimientoItem {
   id: string;

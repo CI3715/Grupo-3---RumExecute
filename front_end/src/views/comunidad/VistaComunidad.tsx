@@ -1,9 +1,9 @@
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
-import { DatosUsuario } from "../services/authService";
-import { MonedaItem } from "../types/tasas";
-import { CuentaItem } from "./ListaCuentas";
-import { formatearMonto } from "../utils/formato";
+import { DatosUsuario } from "../../services/authService";
+import { MonedaItem } from "../../types/tasas";
+import { CuentaItem } from "../cuentas/ListaCuentas";
+import { formatearMonto } from "../../utils/formato";
 import {
   CuentaPorGrupo,
   PartePendienteLocal,
@@ -18,14 +18,14 @@ import {
   obtenerUltimaSincronizacion,
   obtenerRechazosColaLocal,
   descartarRechazoColaLocal,
-} from "../services/syncService";
+} from "../../services/syncService";
 import {
   CategoriaNodo,
   elegirCategoriaGrupo,
   formatearRutaCategoria,
   listarCategoriasArbol,
   obtenerCategoriaGrupoLocal,
-} from "../services/presupuestosService";
+} from "../../services/presupuestosService";
 import {
   UsuarioPublico,
   ListadoAmistades,
@@ -42,7 +42,7 @@ import {
   responderInvitacionGrupo,
   obtenerDetalleGrupo,
   registrarGastoCompartido,
-} from "../services/socialService";
+} from "../../services/socialService";
 interface VistaComunidadProps {
   usuario: DatosUsuario | null;
   monedas: MonedaItem[];

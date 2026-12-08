@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { CuentaItem } from "./ListaCuentas";
-import { MovimientoItem } from "./ModalCorregirMovimiento";
-import { TasaCambioItem } from "../types/tasas";
-import { formatearMonto, normalizarMontoInput } from "../utils/formato";
+import { CuentaItem } from "../cuentas/ListaCuentas";
+import { MovimientoItem } from "../../components/modals/ModalCorregirMovimiento";
+import { TasaCambioItem } from "../../types/tasas";
+import { formatearMonto, normalizarMontoInput } from "../../utils/formato";
+import { GraficaBarrasHorizontales } from "../../components/charts";
 import {
   CategoriaNodo,
   TipoCategoriaArbol,
@@ -25,7 +26,7 @@ import {
   FilaInformeCategoria,
   consultarInformeGastoTauri,
   extraerMensajeErrorTauri,
-} from "../services/presupuestosService";
+} from "../../services/presupuestosService";
 
 interface VistaPresupuestosProps {
   monedaBase: string;
@@ -95,6 +96,7 @@ export default function VistaPresupuestos({
 
   const [cargandoInforme, setCargandoInforme] = useState(false);
   const [errorInforme, setErrorInforme] = useState<string | null>(null);
+  const [categoriaGraficaId, setCategoriaGraficaId] = useState<string | null>(null);
 
   // Estado Gestión de Categorías
   const [tipoGestion, setTipoGestion] = useState<TipoCategoriaArbol>("gasto");
@@ -783,8 +785,44 @@ export default function VistaPresupuestos({
               No hay gastos registrados en el rango seleccionado.
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              {informeFilas.map((fila) => (
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              {/* Gráfica de barras por categoría con línea de límite de presupuesto (RF-INF-02) */}
+              <div style={cardStyle}>
+                <GraficaBarrasHorizontales
+                  titulo={`Distribución de gastos por categoría (${monedaBase})`}
+                  monedaPorDefecto={monedaBase}
+                  seleccionadoId={categoriaGraficaId}
+                  onSeleccionar={(id) =>
+                    setCategoriaGraficaId((prev) => (prev === id ? null : id))
+                  }
+                  items={informeFilas.map((f) => ({
+                    id: f.id_categoria,
+                    etiqueta: f.nombre,
+                    subetiqueta: f.archivada
+                      ? "Archivada"
+                      : f.subcategorias.length > 0
+                      ? `${f.subcategorias.length} subcategoría(s)`
+                      : undefined,
+                    valor: f.total,
+                    moneda: monedaBase,
+                    limite: f.limite ?? null,
+                    monedaLimite: f.moneda_limite ?? monedaBase,
+                    color:
+                      f.estado_presupuesto === "excedido"
+                        ? "#DC2626"
+                        : f.estado_presupuesto === "cerca_del_limite"
+                        ? "#D97706"
+                        : "#059669",
+                    tasaFaltanteTexto: f.tasa_faltante
+                      ? `Falta tasa ${f.tasa_faltante.origen} → ${f.tasa_faltante.destino} (${f.tasa_faltante.fecha})`
+                      : null,
+                  }))}
+                />
+              </div>
+
+              {informeFilas
+                .filter((f) => !categoriaGraficaId || f.id_categoria === categoriaGraficaId)
+                .map((fila) => (
                 <div key={fila.id_categoria} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: "10px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>

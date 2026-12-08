@@ -1,10 +1,20 @@
 "use client";
 
-import { DatosUsuario } from "../services/authService";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { DatosUsuario } from "../../services/authService";
+
+const RUTAS_NAV = [
+  { href: "/", label: "Mis Cuentas" },
+  { href: "/patrimonio", label: "Patrimonio" },
+  { href: "/presupuestos", label: "Presupuestos" },
+  { href: "/evolucion", label: "Evolución" },
+  { href: "/tasas", label: "Tasas de Cambio" },
+  { href: "/comunidad", label: "Grupos y Amigos" },
+  { href: "/respaldo", label: "Respaldo" },
+] as const;
 
 interface NavbarProps {
-  tabActivo?: "cuentas" | "patrimonio" | "presupuestos" | "tasas" | "comunidad" | "respaldo";
-  onCambiarTab?: (tab: "cuentas" | "patrimonio" | "presupuestos" | "tasas" | "comunidad" | "respaldo") => void;
   onNavigateHome?: () => void;
   usuario?: DatosUsuario | null;
   onOpenAuth?: (modo: "login" | "registro") => void;
@@ -12,11 +22,10 @@ interface NavbarProps {
   servidorOffline?: boolean;
   onSincronizacionGlobal?: () => void;
   sincronizandoGlobal?: boolean;
+  onOpenAcercaDe?: () => void;
 }
 
 export default function Navbar({
-  tabActivo = "cuentas",
-  onCambiarTab,
   onNavigateHome,
   usuario,
   onOpenAuth,
@@ -24,7 +33,10 @@ export default function Navbar({
   servidorOffline = false,
   onSincronizacionGlobal,
   sincronizandoGlobal = false,
+  onOpenAcercaDe,
 }: NavbarProps) {
+  const pathname = usePathname() || "/";
+
   const iniciales = (nombre: string) => {
     const partes = nombre.trim().split(" ");
     return partes.length >= 2
@@ -32,15 +44,28 @@ export default function Navbar({
       : (nombre[0] || "U").toUpperCase();
   };
 
+  const estaActiva = (href: string) => {
+    if (href === "/") return pathname === "/";
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
   return (
-    <header className="app-navbar" style={{ gap: "10px 14px", flexWrap: "wrap", height: "auto", minHeight: "64px", paddingTop: "10px", paddingBottom: "10px" }}>
-      <div
+    <header
+      className="app-navbar"
+      style={{
+        gap: "10px 14px",
+        flexWrap: "wrap",
+        height: "auto",
+        minHeight: "68px",
+        padding: "10px 24px",
+      }}
+    >
+      <Link
+        href="/"
         className="brand-container"
-        onClick={() => {
-          onNavigateHome?.();
-          onCambiarTab?.("cuentas");
-        }}
+        onClick={() => onNavigateHome?.()}
         title="Volver a Mis Cuentas"
+        style={{ textDecoration: "none", color: "inherit" }}
       >
         <svg viewBox="0 0 512 512" width="40" height="40" style={{ flexShrink: 0 }}>
           <defs>
@@ -90,56 +115,50 @@ export default function Navbar({
             )}
           </div>
         </div>
-      </div>
+      </Link>
 
-      {/* Tabs Principales de Navegación */}
-      {onCambiarTab && (
-        <nav
-          style={{
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "2px",
-            backgroundColor: "var(--surface-hover)",
-            padding: "3px",
-            borderRadius: "10px",
-            border: "1px solid var(--border-subtle)",
-          }}
-        >
-          {(
-            [
-              { id: "cuentas", label: "Mis Cuentas" },
-              { id: "patrimonio", label: "Patrimonio" },
-              { id: "presupuestos", label: "Presupuestos" },
-              { id: "tasas", label: "Tasas de Cambio" },
-              { id: "comunidad", label: "Grupos y Amigos" },
-              { id: "respaldo", label: "Respaldo" },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onCambiarTab(item.id)}
+      {/* Rutas principales de navegación (Next.js App Router) */}
+      <nav
+        aria-label="Navegación principal"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "2px",
+          backgroundColor: "var(--surface-hover)",
+          padding: "3px",
+          borderRadius: "10px",
+          border: "1px solid var(--border-subtle)",
+        }}
+      >
+        {RUTAS_NAV.map((item) => {
+          const activa = estaActiva(item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={item.href === "/" ? () => onNavigateHome?.() : undefined}
               style={{
                 padding: "6px 11px",
                 borderRadius: "8px",
                 fontSize: "12.5px",
                 whiteSpace: "nowrap",
-                fontWeight: tabActivo === item.id ? 700 : 500,
-                backgroundColor: tabActivo === item.id ? "#FFFFFF" : "transparent",
-                color: tabActivo === item.id ? "var(--text-primary)" : "var(--text-secondary)",
-                boxShadow: tabActivo === item.id ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                textDecoration: "none",
+                fontWeight: activa ? 700 : 500,
+                backgroundColor: activa ? "#FFFFFF" : "transparent",
+                color: activa ? "var(--text-primary)" : "var(--text-secondary)",
+                boxShadow: activa ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
                 transition: "all 0.15s ease",
               }}
             >
               {item.label}
-            </button>
-          ))}
-        </nav>
-      )}
+            </Link>
+          );
+        })}
+      </nav>
 
-      {/* Sección de Sincronización Global y Sesión de Usuario */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+      {/* Acciones globales: Sincronizar, Acerca de y Sesión */}
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, flexWrap: "wrap" }}>
         {onSincronizacionGlobal && (
           <button
             type="button"
@@ -152,6 +171,20 @@ export default function Navbar({
             {sincronizandoGlobal ? "Sincronizando..." : "↻ Sincronizar"}
           </button>
         )}
+
+        {onOpenAcercaDe && (
+          <button
+            type="button"
+            onClick={onOpenAcercaDe}
+            className="btn btn-secondary"
+            style={{ padding: "5px 9px", fontSize: "12px", fontWeight: 700, whiteSpace: "nowrap" }}
+            title="Acerca de Cuentas Claras"
+            aria-label="Acerca de Cuentas Claras"
+          >
+            ⓘ
+          </button>
+        )}
+
         {usuario ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <div
@@ -170,6 +203,7 @@ export default function Navbar({
                 style={{
                   width: "26px",
                   height: "26px",
+                  flexShrink: 0,
                   borderRadius: "50%",
                   background: "linear-gradient(135deg, #059669 0%, #10B981 100%)",
                   color: "#FFFFFF",
@@ -197,7 +231,7 @@ export default function Navbar({
                 type="button"
                 onClick={onCerrarSesion}
                 className="btn btn-secondary"
-                style={{ padding: "5px 10px", fontSize: "12px", color: "#EF4444" }}
+                style={{ padding: "5px 10px", fontSize: "12px", color: "#EF4444", whiteSpace: "nowrap" }}
                 title="Cerrar sesión"
               >
                 Cerrar sesión

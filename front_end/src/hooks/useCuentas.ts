@@ -1,12 +1,12 @@
 "use client";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CuentaItem } from "../components/ListaCuentas";
-import { SubtotalMoneda } from "../components/SubtotalesGrid";
-import { EntradaCuentaForm, ErrorValidacion } from "../components/ModalNuevaCuenta";
-import { EntradaMovimientoForm } from "../components/ModalNuevoMovimiento";
-import { EntradaCorreccionForm, MovimientoItem } from "../components/ModalCorregirMovimiento";
-import { DetalleCuentaData } from "../components/DetalleCuenta";
+import { CuentaItem } from "../views/cuentas/ListaCuentas";
+import { SubtotalMoneda } from "../views/cuentas/SubtotalesGrid";
+import { EntradaCuentaForm, ErrorValidacion } from "../components/modals/ModalNuevaCuenta";
+import { EntradaMovimientoForm } from "../components/modals/ModalNuevoMovimiento";
+import { EntradaCorreccionForm, MovimientoItem } from "../components/modals/ModalCorregirMovimiento";
+import { DetalleCuentaData } from "../views/cuentas/DetalleCuenta";
 import {
   AvisoCrucePresupuesto,
   AvisoPresupuestoRust,
@@ -491,6 +491,14 @@ export function useCuentas() {
       };
     });
     const { totalIngresos, totalGastos, totalAjustes, saldoActual } = calcularTotalesCuenta(saldoIni, movs);
+    const movsOrdenados = movs
+      .map((mov, idx) => ({ mov, idx }))
+      .sort((a, b) => {
+        const cmpFecha = String(b.mov.fecha || "").localeCompare(String(a.mov.fecha || ""));
+        if (cmpFecha !== 0) return cmpFecha;
+        return b.idx - a.idx;
+      })
+      .map((item) => item.mov);
     return {
       id: cuenta.id,
       nombre: String(cuenta.nombre),
@@ -501,7 +509,7 @@ export function useCuentas() {
       total_ingresos_num: totalIngresos,
       total_gastos_num: totalGastos,
       total_ajustes_num: totalAjustes,
-      movimientos: movs,
+      movimientos: movsOrdenados,
     };
   }, [cuentaSeleccionadaId, cuentas, saldosIniciales, movimientosPorCuenta]);
   const cuentasMostradas = useMemo<CuentaItem[]>(() => {
