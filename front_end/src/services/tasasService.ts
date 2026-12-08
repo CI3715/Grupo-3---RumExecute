@@ -439,7 +439,7 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     const subtotalMonto = Number(s.subtotal ?? s.total ?? 0);
     const esBase = s.moneda === monedaBase;
     const cuentasMoneda = cuentasAdaptadas.filter((c) => c.moneda_original === s.moneda);
-    const cantidadCuentas = cuentasMoneda.length > 0 ? cuentasMoneda.length : Number(s.cantidad_cuentas ?? s.cantidadCuentas ?? 1);
+    const cantidadCuentas = cuentasMoneda.length;
 
     let subtotalConvertido: number | null = null;
     let tasaVigente: number | null = null;
