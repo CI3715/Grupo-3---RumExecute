@@ -197,16 +197,16 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
     const enTauri =
       typeof window !== "undefined" &&
       "__TAURI_INTERNALS__" in window;
-    
+
     if (enTauri && (estadoLibro !== "listo" || !contextoLibro)) {
       return;
     }
-  
+
     const generacionConsulta = contextoLibro?.generacion;
-  
+
     try {
       const lista = await listarHistorialTasas();
-    
+
       // Descartar resultados de un libro anterior.
       if (
         enTauri &&
@@ -214,7 +214,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
-    
+
       setTasasHistorial(lista);
     } catch (e) {
       if (
@@ -223,12 +223,20 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
-    
+
       console.error("Error al cargar tasas:", e);
     }
   }, [estadoLibro, contextoLibro?.generacion]);
 
   const actualizarPatrimonio = useCallback(async () => {
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && (estadoLibro !== "listo" || !contextoLibro)) {
+      return;
+    }
+
+    const generacionConsulta = contextoLibro?.generacion;
+
     try {
       const cuentasSimples = cuentas.map((c) => {
         const saldoIni = saldosIniciales[c.id] ?? 0;
@@ -246,11 +254,23 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
       });
 
       const res = await consultarPatrimonio(fechaConsultaPatrimonio, cuentasSimples);
+
+      if (enTauri && generacionActualRef.current !== generacionConsulta) {
+        return;
+      }
+
       setPatrimonioData(res);
     } catch (e) {
       console.error("Error al consultar patrimonio:", e);
     }
-  }, [cuentas, saldosIniciales, movimientosPorCuenta, fechaConsultaPatrimonio]);
+  }, [
+    cuentas,
+    saldosIniciales,
+    movimientosPorCuenta,
+    fechaConsultaPatrimonio,
+    estadoLibro,
+    contextoLibro?.generacion,
+  ]);
 
   const recargarTodoLibro = useCallback(async () => {
     await Promise.all([
