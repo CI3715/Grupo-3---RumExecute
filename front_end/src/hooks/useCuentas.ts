@@ -532,6 +532,18 @@ export function useCuentas() {
   const handleCorregirMovimiento = async (entrada: EntradaCorreccionForm): Promise<boolean> => {
     setErrorValidacion(null);
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        const errorObj = {
+          campo: "general",
+          mensaje: "El libro todavía no está preparado.",
+        };
+
+        setErrorValidacion(errorObj);
+        throw errorObj;
+      }
+
+      const generacionOperacion = generacionLibro;
+
       try {
         const hoy = new Date().toISOString().split("T")[0];
         await invoke("corregir_movimiento", {
@@ -541,10 +553,25 @@ export function useCuentas() {
             fecha: hoy,
             descripcion: entrada.motivo?.trim() || "Corrección de monto",
           },
+          generacionLibro: generacionOperacion,
         });
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         await cargarCuentasTauri();
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         return true;
       } catch (err: any) {
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         const errorObj = {
           campo: err?.campo || "monto_correcto",
           mensaje: err?.mensaje || (typeof err === "string" ? err : "Error al corregir el movimiento"),
