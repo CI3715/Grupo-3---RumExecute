@@ -492,10 +492,11 @@ function adaptarResumenPatrimonioRust(
       )?.tasa_aplicada ?? null;
     }
 
-    const subtotalConvertidoFormateado =
-      s.subtotal_convertido_formateado ||
-      s.subtotalConvertidoFormateado ||
-      (subtotalConvertido !== null ? formatearMonto(subtotalConvertido, monedaBase) : null);
+    const subtotalConvertidoFormateado = typeof s.subtotal_convertido_formateado === "string"
+        ? formatearMontoDecimal(s.subtotal_convertido_formateado, monedaBase, decimalesBase)
+        : subtotalConvertido !== null
+          ? formatearMonto(subtotalConvertido, monedaBase, decimalesBase)
+          : null;
 
     return {
       moneda: s.moneda,
