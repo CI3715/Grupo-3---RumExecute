@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CuentaItem } from "../views/cuentas/ListaCuentas";
 import { SubtotalMoneda } from "../views/cuentas/SubtotalesGrid";
@@ -51,6 +51,24 @@ export function useCuentas() {
   const [errorValidacion, setErrorValidacion] = useState<ErrorValidacion | null>(null);
   const { contextoLibro, estadoLibro } = useAuth();
   const generacionLibro = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+  const generacionActualRef = useRef(generacionLibro);
+  generacionActualRef.current = generacionLibro;
+
+  useEffect(() => {
+    if (!enTauri()) return;
+
+    // Se inicia una transicióñ o se activa otro libro
+    setCuentas([]);
+    setSubtotales([]);
+    setSaldosIniciales({});
+    setMovimientosPorCuenta({});
+    setCategoriasGasto(CATEGORIAS_GASTO);
+    setCategoriasIngreso(CATEGORIAS_INGRESO);
+    setCuentaSeleccionadaId(null);
+    setVista("cuentas");
+    setErrorValidacion(null);
+  }, [generacionLibro]);
+
   // Hidratación del libro personal local del dispositivo (INV-16 / RES-02: independiente de la sesión de usuario)
   const recargarLibroLocalWeb = useCallback(() => {
     if (enTauri() || typeof window === "undefined") return;
@@ -82,19 +100,6 @@ export function useCuentas() {
       setHidratado(true);
     }
   }, []);
-  useEffect(() => {
-    recargarLibroLocalWeb();
-    if (typeof window === "undefined") return;
-    const onLibroActualizado = () => {
-      if (enTauri()) {
-        cargarCuentasTauri();
-      } else {
-        recargarLibroLocalWeb();
-      }
-    };
-    window.addEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
-    return () => window.removeEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
-  }, [recargarLibroLocalWeb]);
   // Persistencia automática en el dispositivo y recálculo de subtotales
   useEffect(() => {
     if (enTauri() || !hidratado || typeof window === "undefined") return;
@@ -224,6 +229,11 @@ export function useCuentas() {
           cantidad_cuentas: cuentasMoneda.length,
         };
       });
+
+      if (generacionActualRef.current !== generacionConsulta) {
+        return;
+      }
+
       setSaldosIniciales(mapaSaldos);
       setMovimientosPorCuenta(mapaMovs);
       setCuentas(nuevasCuentas);
@@ -232,14 +242,36 @@ export function useCuentas() {
       console.error("Error al cargar cuentas de Tauri:", e);
     }
   }, [generacionLibro]);
+
+  useEffect(() => {
+    recargarLibroLocalWeb();
+    if (typeof window === "undefined") return;
+    const onLibroActualizado = () => {
+      if (enTauri()) {
+        cargarCuentasTauri();
+      } else {
+        recargarLibroLocalWeb();
+      }
+    };
+    window.addEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
+    return () => window.removeEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
+  }, [recargarLibroLocalWeb, cargarCuentasTauri]);
+
   const cargarCategoriasTauri = useCallback(async () => {
     if (!enTauri()) return;
     if (generacionLibro === undefined) return;
+
+    const generacionConsulta = generacionLibro;
 
     try {
       const res = await invoke<any>("listar_categorias", {
         generacionLibro,
       });
+
+      if (generacionActualRef.current !== generacionConsulta) {
+        return;
+      }
+
       if (res) {
         if (Array.isArray(res)) {
           const gastos = res
