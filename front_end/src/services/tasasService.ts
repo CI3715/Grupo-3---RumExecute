@@ -461,7 +461,7 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
       if (tasaUsada) {
         const val = Number(tasaUsada.valor);
         if (val > 0) {
-          subtotalConvertido = tasaUsada.inversa ? subtotalMonto / val : subtotalMonto * val;
+          subtotalConvertido = subtotalMonto * val;
           tasaVigente = val;
         }
       }
