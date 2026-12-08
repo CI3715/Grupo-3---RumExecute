@@ -443,9 +443,9 @@ function adaptarResumenPatrimonioRust(
       moneda_original: monOrig,
       simbolo_original: c.simbolo_original || c.simboloOriginal || (monOrig === "VES" ? "Bs." : monOrig === "USD" ? "$" : monOrig === "EUR" ? "€" : monOrig),
       saldo_original: saldoOrig,
-      saldo_original_formateado: c.saldo_original_formateado ||
-        c.saldoOriginalFormateado ||
-        formatearMonto(saldoOrig, monOrig, decimalesOriginales),
+      saldo_original_formateado: typeof c.saldo_original === "string"
+          ? formatearMontoDecimal(c.saldo_original, monOrig, decimalesOriginales)
+          : formatearMonto(saldoOrig, monOrig, decimalesOriginales),
       tasa_aplicada: c.tasa_aplicada !== undefined && c.tasa_aplicada !== null ? Number(c.tasa_aplicada) : null,
       tasa_texto: tasaUsada
         ? tasaUsada.inversa
