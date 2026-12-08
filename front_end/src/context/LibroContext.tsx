@@ -228,17 +228,48 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
     };
   }, [recargarTodoLibro, estadoLibro, contextoLibro?.generacion]);
 
-  // Sincronización automática inicial de grupos si hay sesión activa
+  // Sincronizar grupos únicamente con el libro del usuario activo.
   useEffect(() => {
-    if (!usuario || servidorOffline) return;
-    sincronizarCambios()
-      .then(() => cargarCuentasTauri())
-      .catch((e: any) => {
-        if (e?.message?.includes("venció")) {
-          setUsuario(null);
-        }
-      });
-  }, [usuario?.id, servidorOffline, cargarCuentasTauri, setUsuario]);
+    if (
+      estadoLibro !== "listo" ||
+      !contextoLibro ||
+      !usuario ||
+      servidorOffline ||
+      contextoLibro.usuario_id !== usuario.id
+    ) {
+      return;
+    }
+
+    let cancelado = false;
+
+    const sincronizarGrupos = async () => {
+      try {
+        await sincronizarCambios();
+
+        // No recargar datos si cambió el usuario o el libro.
+        if (cancelado) return;
+
+        await cargarCuentasTauri();
+      } catch (error) {
+        if (cancelado) return;
+
+        console.error("Error al sincronizar grupos:", error);
+      }
+    };
+
+    void sincronizarGrupos();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [
+    usuario?.id,
+    servidorOffline,
+    estadoLibro,
+    contextoLibro?.usuario_id,
+    contextoLibro?.generacion,
+    cargarCuentasTauri,
+  ]);
 
   // Recalcular patrimonio cuando cambian datos base
   useEffect(() => {
