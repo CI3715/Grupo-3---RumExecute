@@ -447,24 +447,19 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     if (esBase) {
       subtotalConvertido = subtotalMonto;
       tasaVigente = 1.0;
-    } else if (s.subtotal_convertido !== undefined && s.subtotal_convertido !== null) {
-      subtotalConvertido = Number(s.subtotal_convertido);
-    } else if (cuentasMoneda.length > 0 && cuentasMoneda.every((c) => c.saldo_convertido !== null)) {
-      subtotalConvertido = cuentasMoneda.reduce((acc, c) => acc + (c.saldo_convertido ?? 0), 0);
-      tasaVigente = cuentasMoneda[0]?.tasa_aplicada ?? null;
-    } else {
-      const tasaUsada = tasasUsadas.find(
-        (t: any) =>
-          (t.moneda_origen === s.moneda && t.moneda_destino === monedaBase) ||
-          (t.moneda_destino === s.moneda && t.moneda_origen === monedaBase)
+    } else if (
+      cuentasMoneda.length > 0 &&
+      cuentasMoneda.every((c) => c.saldo_convertido !== null)
+    ) {
+      subtotalConvertido = cuentasMoneda.reduce(
+        (acumulado, cuenta) =>
+          acumulado + (cuenta.saldo_convertido ?? 0),
+        0
       );
-      if (tasaUsada) {
-        const val = Number(tasaUsada.valor);
-        if (val > 0) {
-          subtotalConvertido = subtotalMonto * val;
-          tasaVigente = val;
-        }
-      }
+    
+      tasaVigente = cuentasMoneda.find(
+        (c) => c.tasa_aplicada !== null
+      )?.tasa_aplicada ?? null;
     }
 
     const subtotalConvertidoFormateado =
