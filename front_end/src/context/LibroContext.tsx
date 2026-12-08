@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from "./AuthContext";
 import { useCuentas } from "../hooks/useCuentas";
 import {
@@ -101,9 +101,14 @@ interface LibroContextValue {
 const LibroContext = createContext<LibroContextValue | null>(null);
 
 export function LibroProvider({ children }: { children: React.ReactNode }) {
-  const { usuario, setUsuario, setAvisoSesion, estadoLibro, contextoLibro } = useAuth();
+  const { usuario, setAvisoSesion, estadoLibro, contextoLibro } = useAuth();
   const [servidorOffline, setServidorOffline] = useState(false);
   const [sincronizandoGlobal, setSincronizandoGlobal] = useState(false);
+
+  const generacionActualRef = useRef<number | undefined>(undefined);
+
+  generacionActualRef.current = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+
   const [avisoGlobal, setAvisoGlobal] = useState<AvisoGlobal | null>(null);
   const [avisosPresupuesto, setAvisosPresupuesto] = useState<AvisoCrucePresupuesto[]>([]);
 
@@ -363,64 +368,128 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const handleSincronizacionGlobal = useCallback(async () => {
+    if (
+      estadoLibro !== "listo" ||
+      !contextoLibro ||
+      (usuario && contextoLibro.usuario_id !== usuario.id)
+    ) {
+      return;
+    }
+
+    const generacionOperacion = contextoLibro.generacion;
+
+    const sigueVigente = () =>
+      generacionActualRef.current === generacionOperacion;
+
     setSincronizandoGlobal(true);
     setAvisoGlobal(null);
+
     const partesResumen: string[] = [];
     const errores: string[] = [];
 
     try {
-      const resDestinos = await sincronizarTodosLosDestinos();
-      if (resDestinos.destinos_exitosos > 0) {
-        partesResumen.push(
-          `${resDestinos.destinos_exitosos} destino(s): ${resDestinos.total_enviados} enviados, ${resDestinos.total_recibidos} recibidos`
-        );
-      }
-      if (resDestinos.destinos_fallidos.length > 0) {
-        errores.push(
-          resDestinos.destinos_fallidos.map((f) => `${f.alias}: ${f.motivo}`).join(" · ")
-        );
-      }
-    } catch {}
-
-    if (usuario && !servidorOffline) {
       try {
-        const resGrupos = await sincronizarCambios();
-        const cambiosGrupos =
-          resGrupos.operaciones_offline_despachadas + resGrupos.eventos_aplicados;
-        partesResumen.push(
-          cambiosGrupos > 0
-            ? `Grupos: ${cambiosGrupos} actualización(es)`
-            : "Grupos al día"
-        );
-      } catch (err: any) {
-        if (err?.message?.includes("venció")) {
-          setUsuario(null);
-          setAvisoSesion("Tu sesión venció, inicia sesión de nuevo");
-        } else {
-          errores.push(err?.message || "No se pudieron sincronizar los grupos.");
+        const resDestinos = await sincronizarTodosLosDestinos();
+
+        if (!sigueVigente()) return;
+
+        if (resDestinos.destinos_exitosos > 0) {
+          partesResumen.push(
+            `${resDestinos.destinos_exitosos} destino(s): ${resDestinos.total_enviados} enviados, ${resDestinos.total_recibidos} recibidos`
+          );
+        }
+
+        if (resDestinos.destinos_fallidos.length > 0) {
+          errores.push(
+            resDestinos.destinos_fallidos
+              .map((f) => `${f.alias}: ${f.motivo}`)
+              .join(" · ")
+          );
+        }
+      } catch (error) {
+        if (!sigueVigente()) return;
+        console.error("Error al sincronizar destinos:", error);
+      }
+
+      if (!sigueVigente()) return;
+
+      if (usuario && !servidorOffline) {
+        try {
+          const resGrupos = await sincronizarCambios();
+
+          if (!sigueVigente()) return;
+
+          const cambiosGrupos =
+            resGrupos.operaciones_offline_despachadas +
+            resGrupos.eventos_aplicados;
+
+          partesResumen.push(
+            cambiosGrupos > 0
+              ? `Grupos: ${cambiosGrupos} actualización(es)`
+              : "Grupos al día"
+          );
+        } catch (err: any) {
+          if (!sigueVigente()) return;
+
+          if (err?.message?.includes("venció")) {
+            setAvisoSesion(
+              "Tu sesión venció, inicia sesión de nuevo"
+            );
+          } else {
+            errores.push(
+              err?.message ||
+                "No se pudieron sincronizar los grupos."
+            );
+          }
         }
       }
-    }
 
-    await recargarTodoLibro();
+      if (!sigueVigente()) return;
 
-    if (errores.length > 0 && partesResumen.length === 0) {
-      setAvisoGlobal({ tipo: "error", texto: errores.join(" · ") });
-    } else if (partesResumen.length > 0) {
-      setAvisoGlobal({
-        tipo: "exito",
-        texto: `Sincronización global completada (${partesResumen.join(" · ")}).${
-          errores.length > 0 ? ` Avisos: ${errores.join(" · ")}` : ""
-        }`,
-      });
-    } else {
-      setAvisoGlobal({
-        tipo: "exito",
-        texto: "Todo está al día. Configura destinos en Respaldo o inicia sesión para sincronizar grupos.",
-      });
+      await recargarTodoLibro();
+
+      if (!sigueVigente()) return;
+
+      if (errores.length > 0 && partesResumen.length === 0) {
+        setAvisoGlobal({
+          tipo: "error",
+          texto: errores.join(" · "),
+        });
+      } else if (partesResumen.length > 0) {
+        setAvisoGlobal({
+          tipo: "exito",
+          texto: `Sincronización global completada (${partesResumen.join(" · ")}).${
+            errores.length > 0
+              ? ` Avisos: ${errores.join(" · ")}`
+              : ""
+          }`,
+        });
+      } else {
+        setAvisoGlobal({
+          tipo: "exito",
+          texto:
+            "Todo está al día. Configura destinos en Respaldo o inicia sesión para sincronizar grupos.",
+        });
+      }
+    } finally {
+      if (sigueVigente()) {
+        setSincronizandoGlobal(false);
+      }
     }
+  }, [
+    usuario,
+    servidorOffline,
+    estadoLibro,
+    contextoLibro?.generacion,
+    contextoLibro?.usuario_id,
+    recargarTodoLibro,
+    setAvisoSesion,
+  ]);
+
+  useEffect(() => {
     setSincronizandoGlobal(false);
-  }, [usuario, servidorOffline, recargarTodoLibro, setUsuario, setAvisoSesion]);
+    setAvisoGlobal(null);
+  }, [estadoLibro, contextoLibro?.generacion]);
 
   const handleCambiarMonedaBase = async (nuevaBase: string) => {
     await cambiarMonedaBase(nuevaBase);
