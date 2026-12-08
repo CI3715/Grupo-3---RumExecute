@@ -491,4 +491,95 @@ mod tests {
             "El archivo de copia de seguridad está mal formado."
         );
     }
+
+    #[test]
+    fn exportacion_importacion_conserva_eventos_entrega9() {
+        use crate::aplicacion::puertos::RepositorioLibro;
+        use crate::dominio::categoria::TipoCategoria;
+        use crate::dominio::evento::{
+            DatosCategoriaCreada, DatosPresupuestoDefinido, EventoLibro,
+        };
+        use crate::dominio::moneda::CodigoMoneda;
+        use crate::dominio::monto::Monto;
+        use chrono::{NaiveDate, TimeZone, Utc};
+        use rust_decimal::Decimal;
+
+        let momento = Utc
+            .with_ymd_and_hms(2026, 11, 1, 12, 0, 0)
+            .single()
+            .unwrap();
+
+        let categoria = EventoLibro::nuevo_categoria_creada(
+            "evento-categoria-e9",
+            momento,
+            "prueba",
+            DatosCategoriaCreada {
+                id_categoria: "categoria-e9".into(),
+                nombre: "Alimentación E9".into(),
+                tipo: TipoCategoria::Gasto,
+                id_padre: None,
+            },
+        );
+
+        let presupuesto = EventoLibro::nuevo_presupuesto_definido(
+            "evento-presupuesto-e9",
+            momento,
+            "prueba",
+            DatosPresupuestoDefinido {
+                id_categoria: "categoria-e9".into(),
+                monto_limite: Monto::new(
+                    Decimal::new(6000000, 2),
+                    CodigoMoneda::VES,
+                ),
+                umbral_porcentaje: 80,
+                mes_inicio: NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(),
+            },
+        );
+
+        let eventos = vec![categoria, presupuesto];
+
+        let mut origen = RepositorioLibroSqlite::abrir(":memory:").unwrap();
+        let mut destino = RepositorioLibroSqlite::abrir(":memory:").unwrap();
+
+        for evento in &eventos {
+            origen.guardar(evento.clone()).unwrap();
+        }
+
+        let copia = exportar_libro(
+            &origen,
+            &RelojSistema,
+            &SerializadorTextoLibro,
+            &CifradorArgon2XChaCha20,
+            EntradaExportarLibro::default(),
+        )
+        .unwrap();
+
+        assert_eq!(copia.cantidad_eventos, 2);
+
+        let resultado = importar_copia(
+            &mut destino,
+            &SerializadorTextoLibro,
+            &CifradorArgon2XChaCha20,
+            &copia.contenido,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(resultado.eventos_nuevos, 2);
+        assert_eq!(destino.listar_eventos().unwrap(), eventos);
+
+        // Reimportar no debe duplicar eventos.
+        let segunda_importacion = importar_copia(
+            &mut destino,
+            &SerializadorTextoLibro,
+            &CifradorArgon2XChaCha20,
+            &copia.contenido,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(segunda_importacion.eventos_nuevos, 0);
+        assert_eq!(segunda_importacion.eventos_existentes, 2);
+        assert_eq!(destino.listar_eventos().unwrap().len(), 2);
+    }
 }

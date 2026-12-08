@@ -1397,4 +1397,106 @@ mod tests {
             assert!(estado_nuevo.fecha_ultima_sincronizacion.is_none());
             assert!(repo.ids_eventos_remotos_conocidos().unwrap().is_empty());
     }
+
+    #[test]
+    fn eventos_entrega9_persisten_tras_reabrir_sqlite() {
+        use crate::aplicacion::puertos::RepositorioLibro;
+        use crate::dominio::categoria::TipoCategoria;
+        use crate::dominio::evento::{
+            DatosCategoriaArchivada,
+            DatosCategoriaCreada,
+            DatosCategoriaEliminada,
+            DatosCategoriaRenombrada,
+            DatosPresupuestoDefinido,
+            DatosPresupuestoEliminado,
+        };
+
+        let ruta = std::env::temp_dir().join(format!(
+            "cuentas_claras_e9_{}.db",
+            uuid::Uuid::new_v4()
+        ));
+
+        let momento = instante(2026, 11, 1, 12, 0, 0);
+        let mes = fecha(2026, 11, 1);
+
+        let eventos = vec![
+            EventoLibro::nuevo_categoria_creada(
+                "e9-1", momento, "test",
+                DatosCategoriaCreada {
+                    id_categoria: "alimentacion".into(),
+                    nombre: "Alimentación".into(),
+                    tipo: TipoCategoria::Gasto,
+                    id_padre: None,
+                },
+            ),
+            EventoLibro::nuevo_categoria_creada(
+                "e9-2", momento, "test",
+                DatosCategoriaCreada {
+                    id_categoria: "mercado".into(),
+                    nombre: "Mercado".into(),
+                    tipo: TipoCategoria::Gasto,
+                    id_padre: Some("alimentacion".into()),
+                },
+            ),
+            EventoLibro::nuevo_categoria_renombrada(
+                "e9-3", momento, "test",
+                DatosCategoriaRenombrada {
+                    id_categoria: "mercado".into(),
+                    nombre_nuevo: "Supermercado".into(),
+                },
+            ),
+            EventoLibro::nuevo_categoria_archivada(
+                "e9-4", momento, "test",
+                DatosCategoriaArchivada {
+                    id_categoria: "mercado".into(),
+                },
+            ),
+            EventoLibro::nuevo_presupuesto_definido(
+                "e9-5", momento, "test",
+                DatosPresupuestoDefinido {
+                    id_categoria: "alimentacion".into(),
+                    monto_limite: Monto::new(
+                        Decimal::new(6000000, 2),
+                        CodigoMoneda::VES,
+                    ),
+                    umbral_porcentaje: 80,
+                    mes_inicio: mes,
+                },
+            ),
+            EventoLibro::nuevo_presupuesto_eliminado(
+                "e9-6", momento, "test",
+                DatosPresupuestoEliminado {
+                    id_categoria: "alimentacion".into(),
+                    mes_inicio: fecha(2026, 12, 1),
+                },
+            ),
+            EventoLibro::nuevo_categoria_eliminada(
+                "e9-7", momento, "test",
+                DatosCategoriaEliminada {
+                    id_categoria: "sin_uso".into(),
+                },
+            ),
+        ];
+
+        // Primera conexión: guardar los eventos.
+        {
+            let mut repo = RepositorioLibroSqlite::abrir(&ruta).unwrap();
+
+            for evento in &eventos {
+                repo.guardar(evento.clone()).unwrap();
+            }
+
+            assert_eq!(repo.listar_eventos().unwrap(), eventos);
+        }
+
+        // Segunda conexión: comprobar persistencia real.
+        {
+            let repo = RepositorioLibroSqlite::abrir(&ruta).unwrap();
+            let recuperados = repo.listar_eventos().unwrap();
+
+            assert_eq!(recuperados, eventos);
+        }
+
+        std::fs::remove_file(&ruta).unwrap();
+    }
 }

@@ -8,6 +8,12 @@ import { EntradaMovimientoForm } from "../components/ModalNuevoMovimiento";
 import { EntradaCorreccionForm, MovimientoItem } from "../components/ModalCorregirMovimiento";
 import { DetalleCuentaData } from "../components/DetalleCuenta";
 import {
+  AvisoCrucePresupuesto,
+  AvisoPresupuestoRust,
+  extraerMensajeErrorTauri,
+  mapearAvisosPresupuestoTauri,
+} from "../services/presupuestosService";
+import {
   CATEGORIAS_GASTO,
   CATEGORIAS_INGRESO,
   formatearMonto,
@@ -317,7 +323,10 @@ export function useCuentas() {
     }
     return true;
   };
-  const handleRegistrarMovimiento = async (entrada: EntradaMovimientoForm): Promise<boolean> => {
+  const handleRegistrarMovimiento = async (
+    entrada: EntradaMovimientoForm,
+    onAvisosPresupuesto?: (avisos: AvisoCrucePresupuesto[]) => void
+  ): Promise<boolean> => {
     setErrorValidacion(null);
     const hoy = new Date().toISOString().split("T")[0];
     const fechaMovimiento = entrada.fecha?.trim() || hoy;
@@ -350,13 +359,20 @@ export function useCuentas() {
           fecha: fechaMovimiento,
           descripcion: entrada.nota?.trim() || "Sin descripción",
         };
-        await invoke("registrar_movimiento", { entrada: payloadRust });
+        const resultado = await invoke<{
+          movimiento: unknown;
+          avisos_presupuesto?: AvisoPresupuestoRust[];
+        }>("registrar_movimiento_con_avisos", { entrada: payloadRust });
+        const avisosMapeados = mapearAvisosPresupuestoTauri(resultado?.avisos_presupuesto);
+        if (avisosMapeados.length > 0 && onAvisosPresupuesto) {
+          onAvisosPresupuesto(avisosMapeados);
+        }
         await cargarCuentasTauri();
         return true;
       } catch (err: any) {
         const errorObj = {
-          campo: err?.campo || "monto",
-          mensaje: err?.mensaje || (typeof err === "string" ? err : "Error al registrar el movimiento"),
+          campo: err?.Validacion?.campo || err?.campo || "monto",
+          mensaje: extraerMensajeErrorTauri(err) || "Error al registrar el movimiento",
         };
         setErrorValidacion(errorObj);
         throw errorObj;
@@ -372,7 +388,7 @@ export function useCuentas() {
       monto_num: montoNum,
       monto_formateado: formatearMontoConSigno(montoNum, cuenta.moneda, entrada.tipo),
       fecha: fechaMovimiento,
-      categoria: entrada.categoria,
+      categoria: entrada.categoria_nombre || entrada.categoria,
       nota: entrada.nota?.trim() || "Sin descripción",
       estado: "vigente",
     };
