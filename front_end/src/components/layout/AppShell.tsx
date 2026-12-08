@@ -1,11 +1,8 @@
 "use client";
 
 import React from "react";
-import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/AuthContext";
 import { useLibro } from "../../context/LibroContext";
-import { verificarEstadoServidor } from "../../services/authService";
-import { sincronizarCambios } from "../../services/syncService";
 import Navbar from "./Navbar";
 import AvisosFlotantes from "./AvisosFlotantes";
 import BannerEstadoConexion from "./BannerEstadoConexion";
@@ -14,8 +11,7 @@ import ModalAuth from "../modals/ModalAuth";
 import ModalAcercaDe from "../modals/ModalAcercaDe";
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
-  const { usuario, setUsuario, avisoSesion, setAvisoSesion, cerrarSesion } = useAuth();
+  const { usuario, avisoSesion, setAvisoSesion, cerrarSesion } = useAuth();
   const {
     servidorOffline,
     sincronizandoGlobal,
@@ -31,7 +27,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     setVistaCuentas,
     setCuentaSeleccionadaId,
     setFiltroParHistorial,
-    cargarCuentasTauri,
     setModalAcercaDe,
     modalAcercaDe,
   } = useLibro();
@@ -92,21 +87,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         isOpen={modalAuth}
         modoInicial={modoAuth}
         onClose={cerrarModalAuth}
-        onLoginExitoso={(u) => {
-          setUsuario(u);
+        onLoginExitoso={() => {
           cerrarModalAuth();
           setVistaCuentas("cuentas");
           setCuentaSeleccionadaId(null);
           setFiltroParHistorial(null);
           setAvisoSesion(null);
-          router.push("/");
-          verificarEstadoServidor().then((activo) => {
-            if (activo) {
-              sincronizarCambios()
-                .then(() => cargarCuentasTauri())
-                .catch(() => {});
-            }
-          });
         }}
       />
       <ModalAcercaDe
