@@ -404,8 +404,30 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     totalNum = typeof totalRaw === "object" ? Number(totalRaw.cantidad ?? 0) : Number(totalRaw);
   }
 
+  const tasasUsadas = (res.tasas_usadas || res.tasasUsadas || []).map((t: any) => ({
+    moneda_origen: t.moneda_origen || t.monedaOrigen,
+    moneda_destino: t.moneda_destino || t.monedaDestino,
+    valor: String(t.valor),
+    valor_registrado: String(t.valor_registrado || t.valorRegistrado || t.valor),
+    fecha_vigencia: t.fecha_vigencia || t.fechaVigencia,
+    fuente: t.fuente,
+    inversa: Boolean(t.inversa),
+  }));
+
   const cuentasAdaptadas: CuentaPatrimonioItem[] = (res.cuentas || []).map((c: any) => {
     const saldoOrig = Number(c.saldo_original ?? c.saldoOriginal ?? c.saldo ?? 0);
+
+    const tasaUsada = tasasUsadas.find(
+      (t: any) =>
+        ((t.moneda_origen === monOrig &&
+          t.moneda_destino === monedaBase &&
+          !t.inversa) ||
+          (t.moneda_origen === monedaBase &&
+            t.moneda_destino === monOrig &&
+            t.inversa)) &&
+        Number(t.valor) === Number(c.tasa_aplicada)
+    );
+
     const monOrig = c.moneda_original || c.monedaOriginal || c.moneda;
     const saldoConv = c.saldo_convertido !== undefined && c.saldo_convertido !== null ? Number(c.saldo_convertido) : null;
     return {
@@ -420,20 +442,10 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
       tasa_texto: c.tasa_texto || c.tasaTexto || (c.tasa_aplicada ? String(c.tasa_aplicada) : "Sin tasa"),
       saldo_convertido: saldoConv,
       saldo_convertido_formateado: c.saldo_convertido_formateado || (saldoConv !== null ? formatearMonto(saldoConv, monedaBase) : null),
-      fecha_tasa_vigente: c.fecha_tasa_vigente || c.fechaTasaVigente || null,
+      fecha_tasa_vigente: tasaUsada?.fecha_vigencia ?? null,
       es_tasa_inversa: Boolean(c.es_tasa_inversa ?? c.esTasaInversa),
     };
   });
-
-  const tasasUsadas = (res.tasas_usadas || res.tasasUsadas || []).map((t: any) => ({
-    moneda_origen: t.moneda_origen || t.monedaOrigen,
-    moneda_destino: t.moneda_destino || t.monedaDestino,
-    valor: String(t.valor),
-    valor_registrado: String(t.valor_registrado || t.valorRegistrado || t.valor),
-    fecha_vigencia: t.fecha_vigencia || t.fechaVigencia,
-    fuente: t.fuente,
-    inversa: Boolean(t.inversa),
-  }));
 
   const subtotalesAdaptados: SubtotalPatrimonio[] = (res.subtotales || []).map((s: any) => {
     const subtotalMonto = Number(s.subtotal ?? s.total ?? 0);
