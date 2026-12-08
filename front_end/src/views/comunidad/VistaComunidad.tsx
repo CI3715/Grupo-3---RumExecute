@@ -371,6 +371,26 @@ export default function VistaComunidad({
       setConfirmandoGasto(true);
       return;
     }
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    const generacionOperacion =
+      estadoLibro === "listo" &&
+      contextoLibro &&
+      usuario &&
+      contextoLibro.usuario_id === usuario.id
+        ? contextoLibro.generacion
+        : undefined;
+
+    if (enTauri && generacionOperacion === undefined) {
+      setAviso({
+        tipo: "error",
+        texto: "El libro todavía no está preparado.",
+      });
+      return;
+    }
+
+    const sigueVigente = () => !enTauri || generacionActualRef.current === generacionOperacion;
+
     setGuardandoGasto(true);
     setAviso(null);
 
@@ -404,8 +424,13 @@ export default function VistaComunidad({
           participantes: participantesIds,
           valores: reglaDivision === "IGUALES" ? undefined : valoresStr,
           idempotency_key: claveIdempotencia,
-        });
+        }, generacionOperacion);
+
+        if (!sigueVigente()) return;
+
         await refrescarEstadoLocalSync(grupoActivo.id);
+
+        if (!sigueVigente()) return;
         setConceptoGasto("");
         setMontoGasto("");
         setValoresCustom({});
@@ -415,7 +440,12 @@ export default function VistaComunidad({
           texto: "Gasto guardado como pendiente de envío. Se enviará automáticamente al volver la conexión.",
         });
       } catch (err: any) {
-        setAviso({ tipo: "error", texto: err?.message || "No se pudo guardar el gasto." });
+        if (!sigueVigente()) return;
+            
+        setAviso({
+          tipo: "error",
+          texto: err?.message || "No se pudo guardar el gasto.",
+        });
       } finally {
         setGuardandoGasto(false);
       }
@@ -453,6 +483,8 @@ export default function VistaComunidad({
         msg.toLowerCase().includes("conexión");
 
       if (esFalloRed) {
+        if (!sigueVigente()) return;
+
         await encolarGastoOffline({
           grupo_id: grupoActivo.id,
           concepto: conceptoGasto.trim(),
@@ -462,8 +494,13 @@ export default function VistaComunidad({
           participantes: participantesIds,
           valores: reglaDivision === "IGUALES" ? undefined : valoresStr,
           idempotency_key: claveIdempotencia,
-        });
+        }, generacionOperacion);
+
+        if (!sigueVigente()) return;
+
         await refrescarEstadoLocalSync(grupoActivo.id);
+
+        if (!sigueVigente()) return;
         setConceptoGasto("");
         setMontoGasto("");
         setValoresCustom({});

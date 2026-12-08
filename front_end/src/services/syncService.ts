@@ -474,10 +474,15 @@ export async function encolarGastoOffline(entrada: {
   participantes: string[];
   valores?: Record<string, string>;
   idempotency_key?: string;
-}): Promise<OperacionGastoOffline> {
+}, generacionLibro?: number): Promise<OperacionGastoOffline> {
   if (enTauri()) {
-    try {
-      const res = await invoke<OperacionGastoOffline>("encolar_gasto_offline", {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    return await invoke<OperacionGastoOffline>(
+      "encolar_gasto_offline",
+      {
         entrada: {
           grupo_id: entrada.grupo_id,
           concepto: entrada.concepto,
@@ -487,11 +492,9 @@ export async function encolarGastoOffline(entrada: {
           participantes: entrada.participantes,
           valores: entrada.valores || null,
         },
-      });
-      return res;
-    } catch {
-      // Fallback a cola local
-    }
+        generacionLibro,
+      }
+    );
   }
 
   const nuevaOp: OperacionGastoOffline = {
