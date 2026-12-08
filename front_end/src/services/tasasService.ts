@@ -457,8 +457,9 @@ function adaptarResumenPatrimonioRust(
             ? String(c.tasa_aplicada)
             : "Sin tasa",
       saldo_convertido: saldoConv,
-      saldo_convertido_formateado: c.saldo_convertido_formateado ||
-        (saldoConv !== null ? formatearMonto(saldoConv, monedaBase, decimalesBase) : null),
+      saldo_convertido_formateado: typeof c.saldo_convertido_formateado === "string"
+          ? formatearMontoDecimal(c.saldo_convertido_formateado, monedaBase, decimalesBase)
+          : saldoConv !== null ? formatearMonto(saldoConv, monedaBase, decimalesBase) : null,
       fecha_tasa_vigente: tasaUsada?.fecha_vigencia ?? null,
       es_tasa_inversa: tasaUsada?.inversa ?? false,
     };
