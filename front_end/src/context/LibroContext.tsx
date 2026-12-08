@@ -620,7 +620,19 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleEliminarTasa = async (idTasa: string) => {
-    await eliminarTasa(idTasa);
+    const generacionOperacion = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && generacionOperacion === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await eliminarTasa(idTasa, generacionOperacion);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
     await cargarTasas();
     await actualizarPatrimonio();
   };

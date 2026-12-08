@@ -246,7 +246,7 @@ export async function registrarTasa(
     if (generacionLibro === undefined) {
       throw new Error("El libro todavía no está preparado.");
     }
-  
+
     await invoke("registrar_tasa", {
       entrada: {
         origen,
@@ -266,19 +266,28 @@ export async function registrarTasa(
   return nuevaTasa;
 }
 
-export async function eliminarTasa(idTasa: string): Promise<void> {
+export async function eliminarTasa(
+  idTasa: string,
+  generacionLibro?: number
+): Promise<void> {
   if (enTauri()) {
-    try {
-      await invoke("eliminar_tasa", { idTasa })
-        .catch(() => invoke("eliminar_tasa", { id_tasa: idTasa }));
-    } catch {
-      const lista = obtenerTasasLocales().filter(t => t.id !== idTasa);
-      guardarTasasLocales(lista);
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
-  } else {
-    const lista = obtenerTasasLocales().filter(t => t.id !== idTasa);
-    guardarTasasLocales(lista);
+
+    await invoke("eliminar_tasa", {
+      idTasa,
+      generacionLibro,
+    });
+
+    return;
   }
+
+  const lista = obtenerTasasLocales().filter(
+    (t) => t.id !== idTasa
+  );
+
+  guardarTasasLocales(lista);
 }
 
 export async function listarHistorialTasas(
