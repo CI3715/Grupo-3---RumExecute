@@ -298,8 +298,26 @@ export function useCuentas() {
   const handleCrearCuenta = async (entrada: EntradaCuentaForm): Promise<boolean> => {
     setErrorValidacion(null);
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        setErrorValidacion({
+          campo: "general",
+          mensaje: "El libro todavía no está preparado.",
+        });
+        return false;
+      }
+
+      const generacionOperacion = generacionLibro;
+
       try {
-        await invoke("crear_cuenta", { entrada });
+        await invoke("crear_cuenta", {
+          entrada,
+          generacionLibro: generacionOperacion,
+        });
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         await cargarCuentasTauri();
         return true;
       } catch (err: any) {
