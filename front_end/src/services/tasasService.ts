@@ -9,7 +9,7 @@ import {
   SubtotalPatrimonio,
   TasaFaltanteInfo,
 } from "../types/tasas";
-import { formatearMonto } from "../utils/formato";
+import { formatearMonto, formatearMontoDecimal } from "../utils/formato";
 
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -517,9 +517,14 @@ function adaptarResumenPatrimonioRust(
     cuentas: cuentasAdaptadas,
     subtotales: subtotalesAdaptados,
     total_consolidado: totalNum,
-    total_consolidado_formateado: res.total_consolidado_formateado ||
-      res.totalConsolidadoFormateado ||
-      (totalNum !== null ? formatearMonto(totalNum, monedaBase, decimalesBase) : null),
+    total_consolidado_formateado:
+      typeof totalRaw === "string"
+        ? formatearMontoDecimal(
+            totalRaw,
+            monedaBase,
+            decimalesBase
+          )
+        : totalNum !== null ? formatearMonto(totalNum, monedaBase, decimalesBase) : null,
     tasa_faltante: res.tasa_faltante || res.tasaFaltante || null,
     tasas_usadas: tasasUsadas,
   };

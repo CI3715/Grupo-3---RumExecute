@@ -66,6 +66,54 @@ export function formatearMonto(
   return num < 0 ? `- ${simbolo} ${montoFormateado}` : `${simbolo} ${montoFormateado}`;
 }
 
+export function formatearMontoDecimal(
+  cantidad: string,
+  moneda: string,
+  decimales: number = 2
+): string {
+  const simbolo = SIMBOLOS_MONEDA[moneda] || moneda;
+
+  if (!Number.isInteger(decimales) || decimales < 0 || decimales > 8) {
+    throw new Error("Cantidad de decimales inválida.");
+  }
+
+  const valor = cantidad.trim();
+
+  if (!/^-?\d+(\.\d+)?$/.test(valor)) {
+    throw new Error("Importe decimal inválido.");
+  }
+
+  const negativo = valor.startsWith("-");
+  const absoluto = negativo ? valor.slice(1) : valor;
+
+  const [enteroRaw, fraccion = ""] = absoluto.split(".");
+
+  if (fraccion.length > decimales) {
+    throw new Error("El importe excede la precisión de la moneda.");
+  }
+
+  const enteroNormalizado = enteroRaw.replace(/^0+(?=\d)/, "");
+
+  const entero = enteroNormalizado.replace(
+    /\B(?=(\d{3})+(?!\d))/g,
+    "."
+  );
+
+  const decimal = fraccion.padEnd(decimales, "0");
+
+  const montoFormateado = decimales > 0
+    ? `${entero},${decimal}`
+    : entero;
+
+  const esCero =
+    /^0+$/.test(enteroNormalizado) &&
+    /^0*$/.test(fraccion);
+
+  return negativo && !esCero
+    ? `- ${simbolo} ${montoFormateado}`
+    : `${simbolo} ${montoFormateado}`;
+}
+
 export function formatearMontoConSigno(
   cantidad: string | number,
   moneda: string,
