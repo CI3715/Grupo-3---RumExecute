@@ -506,7 +506,6 @@ function adaptarResumenPatrimonioRust(
       subtotal_formateado: s.subtotal_formateado || s.subtotalFormateado || formatearMonto(subtotalMonto, s.moneda),
       cantidad_cuentas: cantidadCuentas,
       tasa_vigente: s.tasa_vigente ?? tasaVigente,
-      subtotal_convertido: subtotalConvertido,
       subtotal_convertido_formateado: subtotalConvertidoFormateado,
     };
   });
@@ -693,7 +692,6 @@ export async function consultarPatrimonio(
       subtotal_formateado: formatearMonto(item.total, mon),
       cantidad_cuentas: item.cantidad,
       tasa_vigente: resTasa ? resTasa.tasa : null,
-      subtotal_convertido: subConv,
       subtotal_convertido_formateado: subConv !== null ? formatearMonto(subConv, monedaBase) : null,
     };
   });
