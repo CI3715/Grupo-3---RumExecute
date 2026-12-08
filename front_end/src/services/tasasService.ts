@@ -396,7 +396,11 @@ export function resolverTasaVigente(
   return null;
 }
 
-function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenPatrimonioData {
+function adaptarResumenPatrimonioRust(
+  res: any,
+  fechaConsulta: string,
+  monedas: MonedaItem[]
+): ResumenPatrimonioData {
   const monedaBase = res.moneda_base || res.monedaBase || "USD";
   const decimalesBase = Number(res.decimales_base ?? res.decimalesBase ?? 2);
   const totalRaw = res.total_consolidado ?? res.totalConsolidado;
@@ -430,6 +434,7 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     );
 
     const monOrig = c.moneda_original || c.monedaOriginal || c.moneda;
+    const decimalesOriginales = monedas.find((m) => m.codigo === monOrig)?.decimales ?? 2;
     const saldoConv = c.saldo_convertido !== undefined && c.saldo_convertido !== null ? Number(c.saldo_convertido) : null;
     return {
       id: c.id,
@@ -438,7 +443,9 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
       moneda_original: monOrig,
       simbolo_original: c.simbolo_original || c.simboloOriginal || (monOrig === "VES" ? "Bs." : monOrig === "USD" ? "$" : monOrig === "EUR" ? "€" : monOrig),
       saldo_original: saldoOrig,
-      saldo_original_formateado: c.saldo_original_formateado || c.saldoOriginalFormateado || formatearMonto(saldoOrig, monOrig),
+      saldo_original_formateado: c.saldo_original_formateado ||
+        c.saldoOriginalFormateado ||
+        formatearMonto(saldoOrig, monOrig, decimalesOriginales),
       tasa_aplicada: c.tasa_aplicada !== undefined && c.tasa_aplicada !== null ? Number(c.tasa_aplicada) : null,
       tasa_texto: tasaUsada
         ? tasaUsada.inversa
@@ -543,7 +550,9 @@ export async function consultarPatrimonio(
       throw new Error("Respuesta inválida al consultar el patrimonio.");
     }
 
-    return adaptarResumenPatrimonioRust(resRust, fechaConsulta);
+    const monedas = await listarMonedas(generacionLibro);
+
+    return adaptarResumenPatrimonioRust(resRust, fechaConsulta, monedas);
   }
 
   // 2. Adaptador de desarrollo visual (Mock frontend solo para previsualización en navegador web)
