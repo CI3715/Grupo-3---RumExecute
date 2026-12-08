@@ -112,6 +112,7 @@ pub struct CuentaPatrimonioDto {
 pub struct SubtotalPatrimonioDto {
     pub moneda: String,
     pub total: String,
+    pub subtotal_convertido_formateado: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -400,11 +400,49 @@ pub fn calcular_patrimonio(
 
     let subtotales = subtotales
         .into_iter()
-        .map(|(moneda, total)| SubtotalPatrimonioDto {
-            moneda,
-            total: total.to_string(),
+        .map(|(moneda, total)| {
+            let mut convertido = Some(Decimal::ZERO);
+        
+            for cuenta in cuentas_dto
+                .iter()
+                .filter(|c| c.moneda_original == moneda)
+            {
+                let Some(valor) = &cuenta.saldo_convertido else {
+                    convertido = None;
+                    break;
+                };
+            
+                let monto = Decimal::from_str_exact(valor).map_err(|_| {
+                    error_validacion(
+                        "saldo_convertido",
+                        "No se pudo interpretar el saldo convertido.",
+                    )
+                })?;
+            
+                let acumulado = convertido.unwrap();
+            
+                convertido = Some(
+                    acumulado.checked_add(monto).ok_or_else(|| {
+                        error_validacion(
+                            "subtotal_convertido",
+                            "El subtotal excede la precisión decimal permitida.",
+                        )
+                    })?,
+                );
+            }
+        
+            Ok(SubtotalPatrimonioDto {
+                moneda,
+                total: total.to_string(),
+                subtotal_convertido_formateado: convertido.map(|valor| {
+                    formatear_decimal(
+                        valor.round_dp(moneda_base.decimales),
+                        moneda_base.decimales,
+                    )
+                }),
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, ErrorValidacionDto>>()?;
 
     let total_consolidado = if tasa_faltante.is_none() {
         Some(formatear_decimal(
