@@ -95,7 +95,7 @@ fn rango_mes_actual(hoy: NaiveDate) -> (NaiveDate, NaiveDate) {
     (inicio, fin)
 }
 
-fn parsear_fecha_rango(valor: &str, campo: &str) -> Result<NaiveDate, ErrorDominio> {
+pub(crate) fn parsear_fecha_rango(valor: &str, campo: &str) -> Result<NaiveDate, ErrorDominio> {
     NaiveDate::parse_from_str(valor.trim(), "%Y-%m-%d").map_err(|_| {
         ErrorDominio::new(
             campo,
