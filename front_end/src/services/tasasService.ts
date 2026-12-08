@@ -492,28 +492,30 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
 
 export async function consultarPatrimonio(
   fechaConsulta: string = obtenerFechaHoyISO(),
-  cuentasEntrada?: Array<{ id: string; nombre: string; tipo: string; moneda: string; saldo: number }>
+  cuentasEntrada?: Array<{ id: string; nombre: string; tipo: string; moneda: string; saldo: number }>,
+  generacionLibro?: number
 ): Promise<ResumenPatrimonioData> {
   // 1. Enfoque Primario Arquitectónico: La Interfaz de Usuario delega al Backend (Tauri / Rust)
   // El cálculo de patrimonio, invariantes y tasas vigentes le corresponde al Dominio y Aplicación en Rust.
   if (enTauri()) {
-    try {
-      const resRust = await invoke<any>("consultar_patrimonio", {
-        fecha_consulta: fechaConsulta,
-        fechaConsulta: fechaConsulta,
-      }).catch(() => invoke<any>("consultar_patrimonio", {
-        fechaConsulta,
-      })).catch(() => invoke<any>("consultar_patrimonio", {
-        fecha_consulta: fechaConsulta,
-      }));
-      if (resRust && (resRust.cuentas || resRust.subtotales)) {
-        return adaptarResumenPatrimonioRust(resRust, fechaConsulta);
-      }
-    } catch (e) {
-      console.error("Error en invoke('consultar_patrimonio'):", e);
-      // Si el comando Tauri aún no está compilado en la rama local (compañeros trabajando en paralelo),
-      // se utiliza el adaptador visual de previsualización sin bloquear la interfaz.
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const resRust = await invoke<any>("consultar_patrimonio", {
+      fechaConsulta,
+      generacionLibro,
+    });
+
+    if (
+      !resRust ||
+      !Array.isArray(resRust.cuentas) ||
+      !Array.isArray(resRust.subtotales)
+    ) {
+      throw new Error("Respuesta inválida al consultar el patrimonio.");
+    }
+
+    return adaptarResumenPatrimonioRust(resRust, fechaConsulta);
   }
 
   // 2. Adaptador de desarrollo visual (Mock frontend solo para previsualización en navegador web)

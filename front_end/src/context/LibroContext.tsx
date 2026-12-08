@@ -257,7 +257,11 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      const res = await consultarPatrimonio(fechaConsultaPatrimonio, cuentasSimples);
+      const res = await consultarPatrimonio(
+        fechaConsultaPatrimonio,
+        cuentasSimples,
+        generacionConsulta
+      );
 
       if (enTauri && generacionActualRef.current !== generacionConsulta) {
         return;
