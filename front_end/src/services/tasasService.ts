@@ -398,6 +398,7 @@ export function resolverTasaVigente(
 
 function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenPatrimonioData {
   const monedaBase = res.moneda_base || res.monedaBase || "USD";
+  const decimalesBase = Number(res.decimales_base ?? res.decimalesBase ?? 2);
   const totalRaw = res.total_consolidado ?? res.totalConsolidado;
   let totalNum: number | null = null;
   if (totalRaw !== undefined && totalRaw !== null) {
@@ -504,14 +505,14 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     fecha_consulta: res.fecha_consulta || res.fechaConsulta || fechaConsulta,
     moneda_base: monedaBase,
     simbolo_base: res.simbolo_base || res.simboloBase || (monedaBase === "VES" ? "Bs." : monedaBase === "EUR" ? "€" : "$"),
-    decimales_base: Number(res.decimales_base ?? res.decimalesBase ?? 2),
+    decimales_base: decimalesBase,
     cuentas: cuentasAdaptadas,
     subtotales: subtotalesAdaptados,
     total_consolidado: totalNum,
     total_consolidado_formateado:
       res.total_consolidado_formateado ||
       res.totalConsolidadoFormateado ||
-      (totalNum !== null ? formatearMonto(totalNum, monedaBase) : null),
+      (totalNum !== null ? formatearMonto(totalNum, monedaBase, decimalesBase) : null),
     tasa_faltante: res.tasa_faltante || res.tasaFaltante || null,
     tasas_usadas: tasasUsadas,
   };
