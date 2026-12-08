@@ -105,6 +105,7 @@ pub struct CuentaPatrimonioDto {
     pub moneda_original: String,
     pub tasa_aplicada: Option<String>,
     pub saldo_convertido: Option<String>,
+    pub saldo_convertido_formateado: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

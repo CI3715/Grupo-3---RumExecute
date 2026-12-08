@@ -296,6 +296,10 @@ pub fn calcular_patrimonio(
                 moneda_original: cuenta.moneda.clone(),
                 tasa_aplicada: Some("1".to_string()),
                 saldo_convertido: Some(cuenta.saldo.to_string()),
+                saldo_convertido_formateado: Some(formatear_decimal(
+                    cuenta.saldo.round_dp(moneda_base.decimales),
+                    moneda_base.decimales,
+                ))
             });
             continue;
         }
@@ -352,6 +356,10 @@ pub fn calcular_patrimonio(
                 moneda_original: cuenta.moneda.clone(),
                 tasa_aplicada: Some(factor.normalize().to_string()),
                 saldo_convertido: Some(convertido.to_string()),
+                saldo_convertido_formateado: Some(formatear_decimal(
+                    convertido.round_dp(moneda_base.decimales),
+                    moneda_base.decimales,
+                ))
             });
         } else {
             if cuenta.saldo != Decimal::ZERO && tasa_faltante.is_none() {
@@ -375,6 +383,14 @@ pub fn calcular_patrimonio(
                 tasa_aplicada: None,
                 saldo_convertido: if cuenta.saldo == Decimal::ZERO {
                     Some("0".to_string())
+                } else {
+                    None
+                },
+                saldo_convertido_formateado: if cuenta.saldo == Decimal::ZERO {
+                    Some(formatear_decimal(
+                        Decimal::ZERO,
+                        moneda_base.decimales,
+                    ))
                 } else {
                     None
                 },
