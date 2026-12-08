@@ -203,6 +203,7 @@ export default function Navbar({
                 style={{
                   width: "26px",
                   height: "26px",
+                  flexShrink: 0,
                   borderRadius: "50%",
                   background: "linear-gradient(135deg, #059669 0%, #10B981 100%)",
                   color: "#FFFFFF",

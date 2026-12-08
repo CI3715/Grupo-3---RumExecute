@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 export type TipoBanner = "exito" | "error" | "alerta" | "info";
 
@@ -17,6 +17,8 @@ export interface BannerAvisoProps {
   accionTexto?: string;
   onAccion?: () => void;
   onCerrar?: () => void;
+  /** Milisegundos antes de cerrarse automáticamente (0 para desactivar). Por defecto 6000 ms si hay onCerrar. */
+  autoOcultarMs?: number;
   style?: React.CSSProperties;
 }
 
@@ -26,11 +28,24 @@ export default function BannerAviso({
   accionTexto,
   onAccion,
   onCerrar,
+  autoOcultarMs = 6000,
   style,
 }: BannerAvisoProps) {
+  const [pausado, setPausado] = useState(false);
+
+  useEffect(() => {
+    if (!onCerrar || autoOcultarMs <= 0 || pausado) return;
+    const timer = window.setTimeout(() => {
+      onCerrar();
+    }, autoOcultarMs);
+    return () => window.clearTimeout(timer);
+  }, [onCerrar, autoOcultarMs, pausado, texto, tipo]);
+
   const c = ESTILOS_BANNER[tipo];
   return (
     <div
+      onMouseEnter={() => setPausado(true)}
+      onMouseLeave={() => setPausado(false)}
       style={{
         display: "flex",
         justifyContent: "space-between",

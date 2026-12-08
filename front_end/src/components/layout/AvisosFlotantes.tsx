@@ -1,18 +1,37 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { AvisoCrucePresupuesto } from "../../services/presupuestosService";
 import { formatearMonto } from "../../utils/formato";
 
 interface AvisosFlotantesProps {
   avisos: AvisoCrucePresupuesto[];
   onDescartar: (index: number) => void;
+  /** Duración en ms antes de descartar automáticamente cada aviso flotante. */
+  autoOcultarMs?: number;
 }
 
-export default function AvisosFlotantes({ avisos, onDescartar }: AvisosFlotantesProps) {
+export default function AvisosFlotantes({
+  avisos,
+  onDescartar,
+  autoOcultarMs = 7000,
+}: AvisosFlotantesProps) {
+  const [pausado, setPausado] = useState(false);
+
+  useEffect(() => {
+    if (avisos.length === 0 || autoOcultarMs <= 0 || pausado) return;
+    const timer = window.setTimeout(() => {
+      onDescartar(avisos.length - 1);
+    }, autoOcultarMs);
+    return () => window.clearTimeout(timer);
+  }, [avisos, autoOcultarMs, pausado, onDescartar]);
+
   if (avisos.length === 0) return null;
 
   return (
     <div
+      onMouseEnter={() => setPausado(true)}
+      onMouseLeave={() => setPausado(false)}
       style={{
         position: "fixed",
         top: "78px",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ICONOS_CATEGORIAS,
   formatearMonto,
@@ -58,6 +58,19 @@ export default function DetalleCuenta({
   const [movimientoACorregir, setMovimientoACorregir] = useState<MovimientoItem | null>(null);
 
   const esSaldoNegativo = cuenta.saldo_actual_num < 0;
+
+  const movimientosOrdenados = useMemo(
+    () =>
+      cuenta.movimientos
+        .map((mov, idx) => ({ mov, idx }))
+        .sort((a, b) => {
+          const cmpFecha = String(b.mov.fecha || "").localeCompare(String(a.mov.fecha || ""));
+          if (cmpFecha !== 0) return cmpFecha;
+          return a.idx - b.idx;
+        })
+        .map((item) => item.mov),
+    [cuenta.movimientos]
+  );
 
   const abrirNuevo = (tipo: "gasto" | "ingreso") => {
     setTipoMovimientoInicial(tipo);
@@ -218,7 +231,7 @@ export default function DetalleCuenta({
                 </tr>
               </thead>
               <tbody>
-                {cuenta.movimientos.map((mov) => {
+                {movimientosOrdenados.map((mov) => {
                   const esAjuste = mov.tipo === "ajuste";
                   const esCorregido = mov.estado === "corregido";
                   const esGastoGrupo = Boolean(mov.es_gasto_grupo);
