@@ -402,6 +402,7 @@ pub fn calcular_patrimonio(
     Ok(PatrimonioDto {
         fecha_consulta: fecha_consulta.to_string(),
         moneda_base: moneda_base.codigo.clone(),
+        decimales_base: moneda_base.decimales,
         cuentas: cuentas_dto,
         subtotales,
         tasas_usadas,

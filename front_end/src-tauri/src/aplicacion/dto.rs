@@ -136,6 +136,7 @@ pub struct TasaFaltanteDto {
 pub struct PatrimonioDto {
     pub fecha_consulta: String,
     pub moneda_base: String,
+    pub decimales_base: u32,
     pub cuentas: Vec<CuentaPatrimonioDto>,
     pub subtotales: Vec<SubtotalPatrimonioDto>,
     pub tasas_usadas: Vec<TasaUsadaDto>,
