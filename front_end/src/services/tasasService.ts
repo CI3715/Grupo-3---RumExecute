@@ -129,17 +129,29 @@ export async function obtenerMonedaBase(
   return "USD";
 }
 
-export async function cambiarMonedaBase(nuevoCodigo: string): Promise<string> {
+export async function cambiarMonedaBase(
+  nuevoCodigo: string,
+  generacionLibro?: number
+): Promise<string> {
   const codigoUpper = nuevoCodigo.toUpperCase().trim();
+
   if (enTauri()) {
-    try {
-      await invoke("cambiar_moneda_base", { nuevoCodigo: codigoUpper })
-        .catch(() => invoke("cambiar_moneda_base", { nuevo_codigo: codigoUpper }));
-    } catch {}
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await invoke("cambiar_moneda_base", {
+      nuevoCodigo: codigoUpper,
+      generacionLibro,
+    });
+
+    return codigoUpper;
   }
+
   if (typeof window !== "undefined") {
     localStorage.setItem(STORAGE_KEY_MONEDA_BASE, codigoUpper);
   }
+
   return codigoUpper;
 }
 

@@ -583,7 +583,20 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
   }, [estadoLibro, contextoLibro?.generacion]);
 
   const handleCambiarMonedaBase = async (nuevaBase: string) => {
-    await cambiarMonedaBase(nuevaBase);
+    const generacionOperacion = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && generacionOperacion === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await cambiarMonedaBase(nuevaBase, generacionOperacion);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
+
     setMonedaBaseActual(nuevaBase);
     await actualizarPatrimonio();
   };
