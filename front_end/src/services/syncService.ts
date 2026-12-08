@@ -518,8 +518,13 @@ export async function despacharColaOffline(): Promise<{
           fecha: op.creado_en,
         }));
       return { exitosas: res.exitosas, rechazos: rechazosTauri };
-    } catch {
-      // Fallback a despacho web
+    } catch (error: unknown) {
+      console.error(
+        "Falló el despacho de la cola offline mediante Tauri:",
+        error
+      );
+    
+      throw error;
     }
   }
 
