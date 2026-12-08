@@ -439,11 +439,19 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
       saldo_original: saldoOrig,
       saldo_original_formateado: c.saldo_original_formateado || c.saldoOriginalFormateado || formatearMonto(saldoOrig, monOrig),
       tasa_aplicada: c.tasa_aplicada !== undefined && c.tasa_aplicada !== null ? Number(c.tasa_aplicada) : null,
-      tasa_texto: c.tasa_texto || c.tasaTexto || (c.tasa_aplicada ? String(c.tasa_aplicada) : "Sin tasa"),
+      tasa_texto: tasaUsada
+        ? tasaUsada.inversa
+          ? `${tasaUsada.valor} (inversa de ${tasaUsada.valor_registrado})`
+          : tasaUsada.valor
+        : monOrig === monedaBase
+          ? "1 (Moneda base)"
+          : c.tasa_aplicada !== null && c.tasa_aplicada !== undefined
+            ? String(c.tasa_aplicada)
+            : "Sin tasa",
       saldo_convertido: saldoConv,
       saldo_convertido_formateado: c.saldo_convertido_formateado || (saldoConv !== null ? formatearMonto(saldoConv, monedaBase) : null),
       fecha_tasa_vigente: tasaUsada?.fecha_vigencia ?? null,
-      es_tasa_inversa: Boolean(c.es_tasa_inversa ?? c.esTasaInversa),
+      es_tasa_inversa: tasaUsada?.inversa ?? false,
     };
   });
 
