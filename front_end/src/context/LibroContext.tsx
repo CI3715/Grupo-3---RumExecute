@@ -303,11 +303,11 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
       if (cancelado) return;
 
       try {
-        const configuracion = await obtenerConfiguracionSync();
+        const configuracion = await obtenerConfiguracionSync(contextoLibro.generacion);
 
         if (cancelado || !configuracion?.configurado) return;
 
-        await sincronizarTodosLosDestinos();
+        await sincronizarTodosLosDestinos(contextoLibro.generacion);
 
         if (!cancelado) {
           await recargarTodoLibro();
@@ -482,7 +482,7 @@ export function LibroProvider({ children }: { children: React.ReactNode }) {
 
     try {
       try {
-        const resDestinos = await sincronizarTodosLosDestinos();
+        const resDestinos = await sincronizarTodosLosDestinos(generacionOperacion);
 
         if (!sigueVigente()) return;
 

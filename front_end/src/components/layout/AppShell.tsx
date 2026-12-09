@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useLibro } from "../../context/LibroContext";
 import Navbar from "./Navbar";
@@ -12,10 +12,12 @@ import ModalAcercaDe from "../modals/ModalAcercaDe";
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { usuario, avisoSesion, setAvisoSesion, cerrarSesion, estadoLibro } = useAuth();
-  const esperandoLibro =
-    typeof window !== "undefined" &&
-    "__TAURI_INTERNALS__" in window &&
-    estadoLibro !== "listo";
+  // Durante SSR y la primera renderización del cliente se utiliza el mismo valor.
+  const [esTauri, setEsTauri] = useState(false);
+  useEffect(() => {
+    setEsTauri("__TAURI_INTERNALS__" in window);
+  }, []);
+  const esperandoLibro = esTauri && estadoLibro !== "listo";
   const {
     servidorOffline,
     sincronizandoGlobal,
