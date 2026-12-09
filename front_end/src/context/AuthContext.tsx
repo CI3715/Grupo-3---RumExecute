@@ -80,21 +80,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async function verificarInicial() {
       setEstadoLibro("restaurando");
 
-      const activo = await verificarEstadoServidor();
+      const [activo, perfilRes] = await Promise.all([
+        verificarEstadoServidor(),
+        obtenerPerfil().then(
+          (perfil) => ({ ok: true as const, perfil }),
+          () => ({ ok: false as const, perfil: null })
+        ),
+      ]);
       if (cancelado) return;
-      setServidorOffline(!activo);
-
-      try {
-        // Puede restaurar el libro personal en Rust
-        const perfil = await obtenerPerfil();
-
-        if (cancelado) return;
-        setUsuario(perfil);
-      } catch (error) {
-        if (cancelado) return;
-
-        setUsuario(null);
-      }
+      setServidorOffline(!activo && !perfilRes.ok);
+      setUsuario(perfilRes.ok ? perfilRes.perfil : null);
 
       try {
         const contexto = await invoke<ContextoLibro>("obtener_contexto_libro");
@@ -142,11 +137,14 @@ const iniciarSesionConLibro = useCallback(async (
     return sesion.usuario;
   }
 
-  if (estadoLibro !== "listo" || !contextoLibro) {
-    throw new Error("El libro todavía no está preparado.");
+  let contextoAnterior = contextoLibro;
+  if (!contextoAnterior || estadoLibro !== "listo") {
+    try {
+      contextoAnterior = await invoke<ContextoLibro>("obtener_contexto_libro");
+    } catch {
+      contextoAnterior = null;
+    }
   }
-
-  const contextoAnterior = contextoLibro;
 
   // No permitir nuevas operaciones durante el cambio de perfil.
   publicarPerfilLibro(undefined);
@@ -159,11 +157,16 @@ const iniciarSesionConLibro = useCallback(async (
     const sesion = await iniciarSesionService(entrada);
     usuarioAutenticado = sesion.usuario;
   } catch (error) {
-    // Si la autenticación falló, Rust no debería haber
-    // cambiado de perfil. Recuperamos el contexto anterior.
-    publicarPerfilLibro(contextoAnterior);
-    setContextoLibro(contextoAnterior);
-    setEstadoLibro("listo");
+    // Si la autenticación falló, recuperamos el contexto anterior si existía.
+    if (contextoAnterior) {
+      publicarPerfilLibro(contextoAnterior);
+      setContextoLibro(contextoAnterior);
+      setEstadoLibro("listo");
+    } else {
+      publicarPerfilLibro(undefined);
+      setContextoLibro(null);
+      setEstadoLibro("error");
+    }
     throw error;
   }
 

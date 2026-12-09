@@ -12,19 +12,14 @@ pub async fn iniciar_sesion(
     // Impedir transiciones simultáneas de sesión.
     let _permiso = coordinador.bloqueo.write().await;
 
-    // Por ahora, requerimos cerrar la sesión anterior
-    // antes de iniciar otra.
-    if cliente_auth::obtener_token_keyring()?.is_some() {
-        return Err("Ya existe una sesión guardada. Cierra sesión primero.".into());
-    }
-
+    // Impedir iniciar una nueva sesión encima de otra verificada y activa.
     {
         let estado = estado_libros
             .lock()
             .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
 
-        if estado.perfil_activo().is_some() {
-            return Err("Ya existe un perfil activo. Cierra sesión primero.".into());
+        if estado.sesion_verificada() && estado.perfil_activo().is_some() {
+            return Err("Ya existe una sesión activa. Cierra sesión primero.".into());
         }
     }
 
@@ -51,7 +46,10 @@ pub async fn iniciar_sesion(
         let recuperacion = estado_libros
             .lock()
             .map_err(|e| format!("Error recuperando el gestor: {e}"))
-            .and_then(|mut estado| estado.cambiar_perfil(None));
+            .and_then(|mut estado| {
+                estado.marcar_sesion_verificada(false);
+                estado.cambiar_perfil(None)
+            });
 
         // No conservar un token de una sesión fallida.
         let _ = cliente_auth::borrar_token_keyring();
@@ -64,6 +62,14 @@ pub async fn iniciar_sesion(
                  {error_recuperacion}"
             ),
         });
+    }
+
+    {
+        let mut estado = estado_libros
+            .lock()
+            .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
+        estado.marcar_sesion_verificada(true);
+        let _ = estado.guardar_ultimo_usuario_autenticado(Some(usuario_id));
     }
 
     Ok(respuesta)
@@ -87,6 +93,8 @@ pub async fn cerrar_sesion(
         .map_err(|e| format!("Error accediendo al gestor de libros: {e}"))?;
 
     estado.cambiar_perfil(None)?;
+    estado.marcar_sesion_verificada(false);
+    let _ = estado.guardar_ultimo_usuario_autenticado(None);
 
     Ok(())
 }
@@ -107,17 +115,22 @@ pub async fn restaurar_sesion(
         Ok(usuario) => usuario,
 
         Err(error) => {
+            let mut estado = estado_libros
+                .lock()
+                .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
+
             // En la implementación actual, cliente_auth borra el token cuando el backend responde
             // HTTP 401. Si el token ya no existe, volvemos a invitado.
             if cliente_auth::obtener_token_keyring()?.is_none() {
-                let mut estado = estado_libros
-                    .lock()
-                    .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
-
                 estado.cambiar_perfil(None)?;
+                estado.marcar_sesion_verificada(false);
+                let _ = estado.guardar_ultimo_usuario_autenticado(None);
+            } else {
+                // Si no se pudo contactar al servidor, conservamos el token para reintentar
+                // pero abrimos el libro local/último perfil conocido para operar 100% offline.
+                estado.abrir_respaldo_offline()?;
             }
 
-            // Si fue un problema de conexión, no cambiamos el libro y conservamos la sesión para reintentar.
             return Err(error);
         }
     };
@@ -128,6 +141,8 @@ pub async fn restaurar_sesion(
         .map_err(|e| format!("Error accediendo al gestor: {e}"))?;
 
     estado.cambiar_perfil(Some(&usuario.id))?;
+    estado.marcar_sesion_verificada(true);
+    let _ = estado.guardar_ultimo_usuario_autenticado(Some(&usuario.id));
 
     Ok(usuario)
 }

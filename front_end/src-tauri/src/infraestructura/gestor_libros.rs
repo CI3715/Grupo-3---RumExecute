@@ -14,6 +14,7 @@ const ARCHIVO_METADATOS: &str = "perfil_activo.json";
 pub struct MetadatosPerfil {
     pub libro_local_reclamado_por: Option<String>,
     pub reclamo_en_curso: Option<String>,
+    pub ultimo_usuario_autenticado: Option<String>,
 }
 
 pub struct EstadoLibros {
@@ -21,6 +22,7 @@ pub struct EstadoLibros {
     perfil_activo: Option<String>,
     repositorio: Option<RepositorioLibroSqlite>,
     generacion: u64,
+    sesion_verificada: bool,
 }
 
 impl EstadoLibros {
@@ -35,6 +37,7 @@ impl EstadoLibros {
             perfil_activo: None,
             repositorio: Some(repositorio),
             generacion: 0,
+            sesion_verificada: false,
         })
     }
 
@@ -46,6 +49,7 @@ impl EstadoLibros {
             perfil_activo: None,
             repositorio: None,
             generacion: 0,
+            sesion_verificada: false,
         }
     }
 
@@ -117,6 +121,40 @@ impl EstadoLibros {
         }
 
         Ok(())
+    }
+
+    pub fn sesion_verificada(&self) -> bool {
+        self.sesion_verificada
+    }
+
+    pub fn marcar_sesion_verificada(&mut self, verificada: bool) {
+        self.sesion_verificada = verificada;
+    }
+
+    pub fn guardar_ultimo_usuario_autenticado(
+        &self,
+        usuario_id: Option<&str>,
+    ) -> Result<(), String> {
+        let mut metadatos = leer_metadatos_perfil(&self.directorio_datos)?;
+        metadatos.ultimo_usuario_autenticado = usuario_id.map(str::to_string);
+        guardar_metadatos_perfil(&self.directorio_datos, &metadatos)
+    }
+
+    /// Si no se pudo validar el token en línea al arrancar, abre el último libro
+    /// verificado (o el libro local invitado si no existe registro previo) para que
+    /// las funciones personales e informes sigan operando sin bloqueo offline.
+    pub fn abrir_respaldo_offline(&mut self) -> Result<(), String> {
+        if self.repositorio.is_some() {
+            return Ok(());
+        }
+
+        let usuario_recordado = leer_metadatos_perfil(&self.directorio_datos)
+            .ok()
+            .and_then(|m| m.ultimo_usuario_autenticado)
+            .and_then(|id| sanitizar_usuario_id(&id).ok());
+
+        self.sesion_verificada = false;
+        self.cambiar_perfil(usuario_recordado.as_deref())
     }
 
     pub fn contexto_libro(&self) -> Result<ContextoLibro, String> {
@@ -529,6 +567,7 @@ mod tests {
             &MetadatosPerfil {
                 libro_local_reclamado_por: None,
                 reclamo_en_curso: Some("ana".into()),
+                ultimo_usuario_autenticado: None,
             },
         )
         .unwrap();
@@ -661,6 +700,32 @@ mod tests {
 
         assert_ne!(ruta_ana, ruta_beto);
 
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn abrir_respaldo_offline_usa_ultimo_usuario_o_invitado() {
+        let dir = std::env::temp_dir().join(format!(
+            "cuentas_claras_respaldo_offline_{}",
+            uuid::Uuid::new_v4()
+        ));
+
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut pendiente_sin_previo = EstadoLibros::nuevo_con_sesion_pendiente(dir.clone());
+        assert!(pendiente_sin_previo.contexto_libro().is_err());
+        pendiente_sin_previo.abrir_respaldo_offline().unwrap();
+        assert_eq!(pendiente_sin_previo.contexto_libro().unwrap().usuario_id, None);
+        drop(pendiente_sin_previo);
+
+        let mut pendiente_con_ana = EstadoLibros::nuevo_con_sesion_pendiente(dir.clone());
+        pendiente_con_ana.guardar_ultimo_usuario_autenticado(Some("ana")).unwrap();
+        pendiente_con_ana.abrir_respaldo_offline().unwrap();
+        let ctx = pendiente_con_ana.contexto_libro().unwrap();
+        assert_eq!(ctx.usuario_id.as_deref(), Some("ana"));
+        assert!(!pendiente_con_ana.sesion_verificada());
+
+        drop(pendiente_con_ana);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
