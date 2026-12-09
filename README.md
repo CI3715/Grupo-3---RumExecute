@@ -53,7 +53,8 @@ Grupo-3---RumExecute/
 |   |-- Documento_Tecnico_Explicativo_Entrega_3.md  # Documento técnico de la Entrega 3
 |   |-- Documento_Tecnico_Explicativo_Entrega_4.md  # Documento técnico de la Entrega 4
 |   |-- Documento_Tecnico_Explicativo_Entrega_5_y_6.md # Documento técnico de las Entregas 5 y 6
-|   `-- Documento_Tecnico_Explicativo_Entrega_7.md  # Documento técnico de la Entrega 7
+|   |-- Documento_Tecnico_Explicativo_Entrega_7.md  # Documento técnico de la Entrega 7
+|   `-- Documento_Tecnico_Explicativo_Entrega_9.md  # Documento técnico de la Entrega 9
 |-- front_end/                                      # Aplicación cliente (Tauri 2 + Next.js)
 |   |-- src/                                        # Interfaz de usuario (componentes, hooks y servicios)
 |   |-- src-tauri/                                  # Núcleo en Rust (dominio, aplicación, SQLite, IPC y keyring)
@@ -88,6 +89,7 @@ Grupo-3---RumExecute/
 | **Entrega 5** | Registro, autenticación, sesión y autonomía sin cuenta | Registro e inicio de sesión (`Argon2id` + `JWT`), persistencia en PostgreSQL (Docker), llavero seguro del SO (`keyring`) y uso completo del libro personal sin sesión (`INV-16`). |
 | **Entrega 6** | Amigos, grupos, gastos compartidos y balances | Búsqueda exacta por `@usuario`, solicitudes de amistad, grupos colaborativos, división de gastos (`IGUALES`, `PORCENTAJES`, `MONTOS`), residuo determinista (`ESC-10`) y balances (`INV-08`). |
 | **Entrega 7** | Traer cuentas del grupo al registro personal (*The Sync Flow*) | Sincronización unidireccional por cursor (`GET /cambios?desde=<cursor>`), elección local de cuenta por grupo (`INV-18`), aplicación idempotente (`GastoDeGrupoAplicado`, `INV-13`/`INV-15`), bloqueo de corrección en libro (`RF-COM-10`) y cola offline con `Idempotency-Key` (`RNF-17`/`ESC-09`). |
+| **Entrega 9** | Presupuestos, categorías e informes | Categorías jerárquicas e inmutables, presupuestos mensuales, aviso de umbral/exceso, informe de gastos por categoría y sugerencia automática, todo bajo el libro personal local. |
 
 ---
 
@@ -197,6 +199,7 @@ pnpm test
 * [Documento Técnico Explicativo — Entrega 4 (Tasas de Cambio y Patrimonio)](docs/Documento_Tecnico_Explicativo_Entrega_4.md)
 * [Documento Técnico Explicativo — Entregas 5 y 6 (Autenticación, Amigos y Grupos)](docs/Documento_Tecnico_Explicativo_Entrega_5_y_6.md)
 * [Documento Técnico Explicativo — Entrega 7 (Sincronización y Cola sin Conexión)](docs/Documento_Tecnico_Explicativo_Entrega_7.md)
+* [Documento Técnico Explicativo — Entrega 9 (Presupuestos, Categorías e Informes)](docs/Documento_Tecnico_Explicativo_Entrega_9.md)
 
 ---
 

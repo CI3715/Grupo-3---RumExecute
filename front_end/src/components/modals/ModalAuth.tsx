@@ -2,9 +2,9 @@
 import React, { useState, useEffect } from "react";
 import {
   DatosUsuario,
-  iniciarSesion,
   registrarUsuario,
-} from "../services/authService";
+} from "../../services/authService";
+import { useAuth } from "../../context/AuthContext";
 interface ModalAuthProps {
   isOpen: boolean;
   modoInicial?: "login" | "registro";
@@ -17,6 +17,7 @@ export default function ModalAuth({
   onClose,
   onLoginExitoso,
 }: ModalAuthProps) {
+  const { iniciarSesionConLibro } = useAuth();
   const [modo, setModo] = useState<"login" | "registro">(modoInicial);
   const [correo, setCorreo] = useState("");
   const [contrasena, setContrasena] = useState("");
@@ -25,6 +26,7 @@ export default function ModalAuth({
   const [confirmarClave, setConfirmarClave] = useState("");
   const [mostrarClave, setMostrarClave] = useState(false);
   const [mostrarConfirmarClave, setMostrarConfirmarClave] = useState(false);
+  const [bloqMayusActivo, setBloqMayusActivo] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [campoError, setCampoError] = useState<string | null>(null);
@@ -58,13 +60,13 @@ export default function ModalAuth({
     setMensajeExito(null);
     try {
       if (modo === "login") {
-        const sesion = await iniciarSesion({
+        const usuario = await iniciarSesionConLibro({
           correo: correo.trim().toLowerCase(),
           contrasena,
         });
         setCorreo("");
         setContrasena("");
-        onLoginExitoso(sesion.usuario);
+        onLoginExitoso(usuario);
         onClose();
       } else {
         await registrarUsuario({
@@ -233,13 +235,30 @@ export default function ModalAuth({
               )}
             </div>
             <div className="form-group">
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
                 <label className="form-label">Contraseña</label>
-                {modo === "registro" && (
-                  <span style={{ fontSize: "11px", color: esClaveValida ? "#059669" : "var(--text-muted)" }}>
-                    {contrasena.length}/10 mín.
-                  </span>
-                )}
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  {bloqMayusActivo && (
+                    <span
+                      style={{
+                        fontSize: "10.5px",
+                        fontWeight: 700,
+                        color: "#92400E",
+                        backgroundColor: "#FEF3C7",
+                        border: "1px solid #FDE68A",
+                        padding: "1px 6px",
+                        borderRadius: "9999px",
+                      }}
+                    >
+                      Bloq Mayús activo
+                    </span>
+                  )}
+                  {modo === "registro" && (
+                    <span style={{ fontSize: "11px", color: esClaveValida ? "#059669" : "var(--text-muted)" }}>
+                      {contrasena.length}/10 mín.
+                    </span>
+                  )}
+                </div>
               </div>
               <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                 <input
@@ -249,9 +268,11 @@ export default function ModalAuth({
                     setContrasena(e.target.value);
                     setError(null);
                   }}
+                  onKeyDown={(e) => setBloqMayusActivo(Boolean(e.getModifierState?.("CapsLock")))}
+                  onKeyUp={(e) => setBloqMayusActivo(Boolean(e.getModifierState?.("CapsLock")))}
                   placeholder={modo === "registro" ? "Mínimo 10 caracteres" : "Tu contraseña"}
                   className={`form-input ${modo === "registro" && contrasena && !esClaveValida ? "input-error" : ""}`}
-                  style={{ width: "100%", paddingRight: "40px" }}
+                  style={{ width: "100%", paddingRight: "42px" }}
                   disabled={cargando}
                 />
                 <button
@@ -261,7 +282,10 @@ export default function ModalAuth({
                   aria-label={mostrarClave ? "Ocultar contraseña" : "Mostrar contraseña"}
                   style={{
                     position: "absolute",
-                    right: "8px",
+                    right: "6px",
+                    width: "30px",
+                    height: "30px",
+                    flexShrink: 0,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -269,18 +293,18 @@ export default function ModalAuth({
                     border: "none",
                     color: "var(--text-secondary)",
                     cursor: "pointer",
-                    padding: "4px",
+                    padding: 0,
                     borderRadius: "6px",
                   }}
                   tabIndex={-1}
                 >
                   {mostrarClave ? (
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="18" height="18" style={{ width: "18px", height: "18px", flexShrink: 0, display: "block" }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
                       <line x1="1" y1="1" x2="23" y2="23" />
                     </svg>
                   ) : (
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="18" height="18" style={{ width: "18px", height: "18px", flexShrink: 0, display: "block" }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                       <circle cx="12" cy="12" r="3" />
                     </svg>
@@ -301,9 +325,11 @@ export default function ModalAuth({
                     type={mostrarConfirmarClave ? "text" : "password"}
                     value={confirmarClave}
                     onChange={(e) => setConfirmarClave(e.target.value)}
+                    onKeyDown={(e) => setBloqMayusActivo(Boolean(e.getModifierState?.("CapsLock")))}
+                    onKeyUp={(e) => setBloqMayusActivo(Boolean(e.getModifierState?.("CapsLock")))}
                     placeholder="Repite la contraseña"
                     className={`form-input ${confirmarClave && !coincidenClaves ? "input-error" : ""}`}
-                    style={{ width: "100%", paddingRight: "40px" }}
+                    style={{ width: "100%", paddingRight: "42px" }}
                     disabled={cargando}
                   />
                   <button
@@ -313,7 +339,10 @@ export default function ModalAuth({
                     aria-label={mostrarConfirmarClave ? "Ocultar contraseña" : "Mostrar contraseña"}
                     style={{
                       position: "absolute",
-                      right: "8px",
+                      right: "6px",
+                      width: "30px",
+                      height: "30px",
+                      flexShrink: 0,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -321,18 +350,18 @@ export default function ModalAuth({
                       border: "none",
                       color: "var(--text-secondary)",
                       cursor: "pointer",
-                      padding: "4px",
+                      padding: 0,
                       borderRadius: "6px",
                     }}
                     tabIndex={-1}
                   >
                     {mostrarConfirmarClave ? (
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg width="18" height="18" style={{ width: "18px", height: "18px", flexShrink: 0, display: "block" }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
                         <line x1="1" y1="1" x2="23" y2="23" />
                       </svg>
                     ) : (
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg width="18" height="18" style={{ width: "18px", height: "18px", flexShrink: 0, display: "block" }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                         <circle cx="12" cy="12" r="3" />
                       </svg>

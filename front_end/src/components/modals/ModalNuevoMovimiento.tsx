@@ -8,8 +8,8 @@ import {
   formatearRutaCategoria,
   listarCategoriasArbol,
   sugerirCategoriaLocal,
-} from "../services/presupuestosService";
-import SelectorEmoji from "./SelectorEmoji";
+} from "../../services/presupuestosService";
+import SelectorEmoji from "../ui/SelectorEmoji";
 import {
   CATEGORIAS_GASTO,
   CATEGORIAS_INGRESO,
@@ -18,7 +18,7 @@ import {
   formatearMonto,
   normalizarMontoInput,
   completarDecimalesOnBlur,
-} from "../utils/formato";
+} from "../../utils/formato";
 
 export interface EntradaMovimientoForm {
   id_cuenta: string;
@@ -26,6 +26,7 @@ export interface EntradaMovimientoForm {
   monto: string;
   fecha: string;
   categoria: string;
+  categoria_nombre?: string;
   nota: string;
   esNuevaCategoria?: boolean;
 }
@@ -84,6 +85,55 @@ export default function ModalNuevoMovimiento({
 
   const listaActual = tipo === "gasto" ? categoriasGasto : categoriasIngreso;
 
+  const construirOpcionesSelect = (
+    arbol: CategoriaNodo[],
+    tipoActual: "gasto" | "ingreso",
+    planas: string[]
+  ): Array<{ value: string; label: string }> => {
+    const activas = arbol.filter((c) => c.tipo === tipoActual && !c.archivada);
+    const opciones: Array<{ value: string; label: string }> = [];
+    const nombresEnArbol = new Set<string>();
+
+    // Ordenar mostrando cada categoría raíz seguida de sus subcategorías activas
+    const raices = activas.filter((c) => !c.id_padre);
+    const huerfanas = activas.filter(
+      (c) => c.id_padre && !raices.some((r) => r.id === c.id_padre)
+    );
+
+    for (const raiz of raices) {
+      const rutaRaiz = formatearRutaCategoria(raiz.id, arbol);
+      opciones.push({ value: raiz.id, label: rutaRaiz });
+      nombresEnArbol.add(raiz.nombre.trim().toLowerCase());
+      nombresEnArbol.add(rutaRaiz.trim().toLowerCase());
+
+      const hijas = activas.filter((c) => c.id_padre === raiz.id);
+      for (const hija of hijas) {
+        const rutaHija = formatearRutaCategoria(hija.id, arbol);
+        opciones.push({ value: hija.id, label: rutaHija });
+        nombresEnArbol.add(hija.nombre.trim().toLowerCase());
+        nombresEnArbol.add(rutaHija.trim().toLowerCase());
+      }
+    }
+
+    for (const h of huerfanas) {
+      const ruta = formatearRutaCategoria(h.id, arbol);
+      opciones.push({ value: h.id, label: ruta });
+      nombresEnArbol.add(h.nombre.trim().toLowerCase());
+      nombresEnArbol.add(ruta.trim().toLowerCase());
+    }
+
+    // Fallback para categorías planas no presentes aún en el árbol
+    for (const nombre of planas) {
+      const norm = nombre.trim().toLowerCase();
+      if (norm && !nombresEnArbol.has(norm)) {
+        opciones.push({ value: nombre, label: nombre });
+        nombresEnArbol.add(norm);
+      }
+    }
+
+    return opciones;
+  };
+
   useEffect(() => {
     if (isOpen) {
       setFecha(new Date().toISOString().split("T")[0]);
@@ -101,7 +151,13 @@ export default function ModalNuevoMovimiento({
       setUsuarioEligioManual(false);
       setErrorActivo(null);
       listarCategoriasArbol(categoriasGasto, categoriasIngreso)
-        .then((lista) => setArbolCategorias(lista))
+        .then((arbol) => {
+          setArbolCategorias(arbol);
+          const opciones = construirOpcionesSelect(arbol, tipoInicial, lista);
+          if (opciones.length > 0) {
+            setCategoria(opciones[0].value);
+          }
+        })
         .catch(() => {});
     }
   }, [isOpen]);
@@ -124,7 +180,10 @@ export default function ModalNuevoMovimiento({
         if (cancelado) return;
         setSugerencia(res);
         if (res && !usuarioEligioManual) {
-          setCategoria(res.nombre_completo);
+          const existePorId = arbolCategorias.some(
+            (c) => c.id === res.id_categoria && c.tipo === "gasto" && !c.archivada
+          );
+          setCategoria(existePorId ? res.id_categoria : res.nombre_completo);
         }
       } catch {}
     }, 120);
@@ -146,7 +205,8 @@ export default function ModalNuevoMovimiento({
     setNombreNuevaCategoria("");
     setEmojiNuevaCategoria(nuevoTipo === "gasto" ? "🛒" : "💼");
     const lista = nuevoTipo === "gasto" ? categoriasGasto : categoriasIngreso;
-    setCategoria(lista[0] || "");
+    const opciones = construirOpcionesSelect(arbolCategorias, nuevoTipo, lista);
+    setCategoria(opciones[0]?.value || lista[0] || "");
     setErrorActivo(null);
   };
 
@@ -166,7 +226,16 @@ export default function ModalNuevoMovimiento({
       if (onCrearCategoria) {
         await onCrearCategoria({ nombre: nombreFinal, tipo });
       }
-      setCategoria(nombreFinal);
+      const nuevoArbol = await listarCategoriasArbol(
+        tipo === "gasto" ? [...categoriasGasto, nombreFinal] : categoriasGasto,
+        tipo === "ingreso" ? [...categoriasIngreso, nombreFinal] : categoriasIngreso
+      );
+      setArbolCategorias(nuevoArbol);
+      const creada = nuevoArbol.find(
+        (c) => c.tipo === tipo && !c.id_padre && c.nombre.trim().toLowerCase() === nombreFinal.trim().toLowerCase()
+      );
+      setCategoria(creada ? creada.id : nombreFinal);
+      setUsuarioEligioManual(true);
       setNombreNuevaCategoria("");
       setMostrarCrearCategoria(false);
     } catch (err: any) {
@@ -247,12 +316,23 @@ export default function ModalNuevoMovimiento({
 
     setCargando(true);
     try {
+      const nodoSeleccionado = arbolCategorias.find(
+        (c) =>
+          c.id === categoriaFinal.trim() ||
+          formatearRutaCategoria(c.id, arbolCategorias) === categoriaFinal.trim()
+      );
+      const valorEnviar = nodoSeleccionado ? nodoSeleccionado.id : categoriaFinal.trim();
+      const nombreVisible = nodoSeleccionado
+        ? formatearRutaCategoria(nodoSeleccionado.id, arbolCategorias)
+        : categoriaFinal.trim();
+
       const exito = await onSubmit({
         id_cuenta: cuenta.id,
         tipo,
         monto: montoFinal.trim(),
         fecha,
-        categoria: categoriaFinal.trim(),
+        categoria: valorEnviar,
+        categoria_nombre: nombreVisible,
         nota: nota.trim(),
       });
       if (exito) onClose();
@@ -477,17 +557,14 @@ export default function ModalNuevoMovimiento({
                 disabled={cargando || guardandoCategoria}
               >
                 {(() => {
-                  const opcionesArbol = arbolCategorias
-                    .filter((c) => c.tipo === tipo && !c.archivada)
-                    .map((c) => formatearRutaCategoria(c.id, arbolCategorias));
-                  const opcionesFinales = Array.from(
-                    new Set([...opcionesArbol, ...categoriasActuales])
-                  );
-                  return opcionesFinales.map((cat) => {
-                    const yaTieneEmoji = /\p{Extended_Pictographic}/u.test(cat.slice(0, 4));
-                    const textoVisual = yaTieneEmoji ? cat : `${ICONOS_CATEGORIAS[cat] || "🏷️"} ${cat}`;
+                  const opciones = construirOpcionesSelect(arbolCategorias, tipo, categoriasActuales);
+                  return opciones.map((op) => {
+                    const yaTieneEmoji = /\p{Extended_Pictographic}/u.test(op.label.slice(0, 4));
+                    const textoVisual = yaTieneEmoji
+                      ? op.label
+                      : `${ICONOS_CATEGORIAS[op.label] || "🏷️"} ${op.label}`;
                     return (
-                      <option key={cat} value={cat}>
+                      <option key={op.value} value={op.value}>
                         {textoVisual}
                       </option>
                     );
@@ -514,11 +591,14 @@ export default function ModalNuevoMovimiento({
                   <span>
                     <strong>Sugerida:</strong> {sugerencia.nombre_completo} · <em>{sugerencia.motivo}</em>
                   </span>
-                  {categoria !== sugerencia.nombre_completo && (
+                  {categoria !== sugerencia.id_categoria && categoria !== sugerencia.nombre_completo && (
                     <button
                       type="button"
                       onClick={() => {
-                        setCategoria(sugerencia.nombre_completo);
+                        const existePorId = arbolCategorias.some(
+                          (c) => c.id === sugerencia.id_categoria && c.tipo === "gasto" && !c.archivada
+                        );
+                        setCategoria(existePorId ? sugerencia.id_categoria : sugerencia.nombre_completo);
                         setUsuarioEligioManual(false);
                       }}
                       style={{
@@ -572,7 +652,7 @@ export default function ModalNuevoMovimiento({
                   <strong>
                     {simbolo} {completarDecimalesOnBlur(monto)}
                   </strong>{" "}
-                  en <strong>{cuenta.nombre}</strong> ({categoria})?
+                  en <strong>{cuenta.nombre}</strong> ({formatearRutaCategoria(categoria, arbolCategorias)})?
                 </div>
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
                   <button type="button" onClick={() => setConfirmando(false)} className="btn btn-secondary" disabled={cargando}>

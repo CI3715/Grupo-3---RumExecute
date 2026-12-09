@@ -1,12 +1,13 @@
 "use client";
-import { useState, useMemo, useCallback, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { CuentaItem } from "../components/ListaCuentas";
-import { SubtotalMoneda } from "../components/SubtotalesGrid";
-import { EntradaCuentaForm, ErrorValidacion } from "../components/ModalNuevaCuenta";
-import { EntradaMovimientoForm } from "../components/ModalNuevoMovimiento";
-import { EntradaCorreccionForm, MovimientoItem } from "../components/ModalCorregirMovimiento";
-import { DetalleCuentaData } from "../components/DetalleCuenta";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { invoke } from "../services/tauriInvoke";
+import { CuentaItem } from "../views/cuentas/ListaCuentas";
+import { SubtotalMoneda } from "../views/cuentas/SubtotalesGrid";
+import { EntradaCuentaForm, ErrorValidacion } from "../components/modals/ModalNuevaCuenta";
+import { EntradaMovimientoForm } from "../components/modals/ModalNuevoMovimiento";
+import { EntradaCorreccionForm, MovimientoItem } from "../components/modals/ModalCorregirMovimiento";
+import { DetalleCuentaData } from "../views/cuentas/DetalleCuenta";
+import { useAuth } from "../context/AuthContext";
 import {
   AvisoCrucePresupuesto,
   AvisoPresupuestoRust,
@@ -48,6 +49,26 @@ export function useCuentas() {
   const [categoriasGasto, setCategoriasGasto] = useState<string[]>(CATEGORIAS_GASTO);
   const [categoriasIngreso, setCategoriasIngreso] = useState<string[]>(CATEGORIAS_INGRESO);
   const [errorValidacion, setErrorValidacion] = useState<ErrorValidacion | null>(null);
+  const { contextoLibro, estadoLibro } = useAuth();
+  const generacionLibro = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+  const generacionActualRef = useRef(generacionLibro);
+  generacionActualRef.current = generacionLibro;
+
+  useEffect(() => {
+    if (!enTauri()) return;
+
+    // Se inicia una transicióñ o se activa otro libro
+    setCuentas([]);
+    setSubtotales([]);
+    setSaldosIniciales({});
+    setMovimientosPorCuenta({});
+    setCategoriasGasto(CATEGORIAS_GASTO);
+    setCategoriasIngreso(CATEGORIAS_INGRESO);
+    setCuentaSeleccionadaId(null);
+    setVista("cuentas");
+    setErrorValidacion(null);
+  }, [generacionLibro]);
+
   // Hidratación del libro personal local del dispositivo (INV-16 / RES-02: independiente de la sesión de usuario)
   const recargarLibroLocalWeb = useCallback(() => {
     if (enTauri() || typeof window === "undefined") return;
@@ -79,19 +100,6 @@ export function useCuentas() {
       setHidratado(true);
     }
   }, []);
-  useEffect(() => {
-    recargarLibroLocalWeb();
-    if (typeof window === "undefined") return;
-    const onLibroActualizado = () => {
-      if (enTauri()) {
-        cargarCuentasTauri();
-      } else {
-        recargarLibroLocalWeb();
-      }
-    };
-    window.addEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
-    return () => window.removeEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
-  }, [recargarLibroLocalWeb]);
   // Persistencia automática en el dispositivo y recálculo de subtotales
   useEffect(() => {
     if (enTauri() || !hidratado || typeof window === "undefined") return;
@@ -128,16 +136,24 @@ export function useCuentas() {
   }, [hidratado, cuentas, saldosIniciales, movimientosPorCuenta, categoriasGasto, categoriasIngreso]);
   const cargarCuentasTauri = useCallback(async () => {
     if (!enTauri()) return;
+    if (generacionLibro === undefined) return;
+
+    const generacionConsulta = generacionLibro;
+
     try {
-      const res = await invoke<ResumenCuentasRust>("listar_cuentas");
+      const res = await invoke<ResumenCuentasRust>("listar_cuentas", {
+        generacionLibro: generacionConsulta,
+      });
       if (!res?.cuentas) return;
       const mapaSaldos: Record<string, number> = {};
       const mapaMovs: Record<string, MovimientoItem[]> = {};
       const detalles = await Promise.all(
         res.cuentas.map(async (c) => {
           try {
-            const d = await invoke<any>("obtener_detalle_cuenta", { idCuenta: c.id })
-              .catch(() => invoke<any>("obtener_detalle_cuenta", { id_cuenta: c.id }));
+            const d = await invoke<any>("obtener_detalle_cuenta", {
+              idCuenta: c.id,
+              generacionLibro: generacionConsulta,
+            });
             return { id: c.id, detalle: d };
           } catch {
             return { id: c.id, detalle: null };
@@ -213,18 +229,49 @@ export function useCuentas() {
           cantidad_cuentas: cuentasMoneda.length,
         };
       });
-      setSaldosIniciales((prev) => ({ ...mapaSaldos, ...prev }));
-      setMovimientosPorCuenta((prev) => ({ ...prev, ...mapaMovs }));
+
+      if (generacionActualRef.current !== generacionConsulta) {
+        return;
+      }
+
+      setSaldosIniciales(mapaSaldos);
+      setMovimientosPorCuenta(mapaMovs);
       setCuentas(nuevasCuentas);
       setSubtotales(nuevosSubtotales);
     } catch (e) {
       console.error("Error al cargar cuentas de Tauri:", e);
     }
-  }, []);
+  }, [generacionLibro]);
+
+  useEffect(() => {
+    recargarLibroLocalWeb();
+    if (typeof window === "undefined") return;
+    const onLibroActualizado = () => {
+      if (enTauri()) {
+        cargarCuentasTauri();
+      } else {
+        recargarLibroLocalWeb();
+      }
+    };
+    window.addEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
+    return () => window.removeEventListener("cuentas-claras:libro-actualizado", onLibroActualizado);
+  }, [recargarLibroLocalWeb, cargarCuentasTauri]);
+
   const cargarCategoriasTauri = useCallback(async () => {
     if (!enTauri()) return;
+    if (generacionLibro === undefined) return;
+
+    const generacionConsulta = generacionLibro;
+
     try {
-      const res = await invoke<any>("listar_categorias");
+      const res = await invoke<any>("listar_categorias", {
+        generacionLibro,
+      });
+
+      if (generacionActualRef.current !== generacionConsulta) {
+        return;
+      }
+
       if (res) {
         if (Array.isArray(res)) {
           const gastos = res
@@ -247,12 +294,30 @@ export function useCuentas() {
     } catch (e) {
       console.error("Error al cargar categorías de Tauri:", e);
     }
-  }, []);
+  }, [generacionLibro]);
   const handleCrearCuenta = async (entrada: EntradaCuentaForm): Promise<boolean> => {
     setErrorValidacion(null);
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        setErrorValidacion({
+          campo: "general",
+          mensaje: "El libro todavía no está preparado.",
+        });
+        return false;
+      }
+
+      const generacionOperacion = generacionLibro;
+
       try {
-        await invoke("crear_cuenta", { entrada });
+        await invoke("crear_cuenta", {
+          entrada,
+          generacionLibro: generacionOperacion,
+        });
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         await cargarCuentasTauri();
         return true;
       } catch (err: any) {
@@ -296,22 +361,60 @@ export function useCuentas() {
       throw err;
     }
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        const errorObj = {
+          campo: "categoria",
+          mensaje: "El libro todavía no está preparado.",
+        };
+        setErrorValidacion(errorObj);
+        throw errorObj;
+      }
+    
+      const generacionOperacion = generacionLibro;
+    
       try {
         await invoke("crear_categoria", {
-          entrada: { nombre: nombreLimpio, tipo: entrada.tipo },
+          entrada: {
+            nombre: nombreLimpio,
+            tipo: entrada.tipo,
+          },
+          generacionLibro: generacionOperacion,
         });
-        await cargarCategoriasTauri();
-        if (entrada.tipo === "gasto") {
-          setCategoriasGasto((prev) => (prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]));
-        } else {
-          setCategoriasIngreso((prev) => (prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]));
+      
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
         }
+      
+        await cargarCategoriasTauri();
+      
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+      
+        if (entrada.tipo === "gasto") {
+          setCategoriasGasto((prev) =>
+            prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]
+          );
+        } else {
+          setCategoriasIngreso((prev) =>
+            prev.includes(nombreLimpio) ? prev : [...prev, nombreLimpio]
+          );
+        }
+      
         return true;
       } catch (err: any) {
+        // No mostrar errores procedentes de una sesión anterior.
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+      
         const errorObj = {
           campo: err?.campo || "categoria",
-          mensaje: err?.mensaje || (typeof err === "string" ? err : "Error al crear la categoría"),
+          mensaje:
+            err?.mensaje ||
+            (typeof err === "string" ? err : "Error al crear la categoría"),
         };
+      
         setErrorValidacion(errorObj);
         throw errorObj;
       }
@@ -350,6 +453,17 @@ export function useCuentas() {
       }
     }
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        const errorObj = {
+          campo: "general",
+          mensaje: "El libro todavía no está preparado.",
+        };
+        setErrorValidacion(errorObj);
+        throw errorObj;
+      }
+
+      const generacionOperacion = generacionLibro;
+
       try {
         const payloadRust = {
           id_cuenta: entrada.id_cuenta,
@@ -362,14 +476,31 @@ export function useCuentas() {
         const resultado = await invoke<{
           movimiento: unknown;
           avisos_presupuesto?: AvisoPresupuestoRust[];
-        }>("registrar_movimiento_con_avisos", { entrada: payloadRust });
+        }>("registrar_movimiento_con_avisos", {
+          entrada: payloadRust,
+          generacionLibro: generacionOperacion,
+        });
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         const avisosMapeados = mapearAvisosPresupuestoTauri(resultado?.avisos_presupuesto);
         if (avisosMapeados.length > 0 && onAvisosPresupuesto) {
           onAvisosPresupuesto(avisosMapeados);
         }
         await cargarCuentasTauri();
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         return true;
       } catch (err: any) {
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         const errorObj = {
           campo: err?.Validacion?.campo || err?.campo || "monto",
           mensaje: extraerMensajeErrorTauri(err) || "Error al registrar el movimiento",
@@ -388,7 +519,7 @@ export function useCuentas() {
       monto_num: montoNum,
       monto_formateado: formatearMontoConSigno(montoNum, cuenta.moneda, entrada.tipo),
       fecha: fechaMovimiento,
-      categoria: entrada.categoria,
+      categoria: entrada.categoria_nombre || entrada.categoria,
       nota: entrada.nota?.trim() || "Sin descripción",
       estado: "vigente",
     };
@@ -401,6 +532,18 @@ export function useCuentas() {
   const handleCorregirMovimiento = async (entrada: EntradaCorreccionForm): Promise<boolean> => {
     setErrorValidacion(null);
     if (enTauri()) {
+      if (generacionLibro === undefined) {
+        const errorObj = {
+          campo: "general",
+          mensaje: "El libro todavía no está preparado.",
+        };
+
+        setErrorValidacion(errorObj);
+        throw errorObj;
+      }
+
+      const generacionOperacion = generacionLibro;
+
       try {
         const hoy = new Date().toISOString().split("T")[0];
         await invoke("corregir_movimiento", {
@@ -410,10 +553,25 @@ export function useCuentas() {
             fecha: hoy,
             descripcion: entrada.motivo?.trim() || "Corrección de monto",
           },
+          generacionLibro: generacionOperacion,
         });
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         await cargarCuentasTauri();
+
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         return true;
       } catch (err: any) {
+        if (generacionActualRef.current !== generacionOperacion) {
+          return false;
+        }
+
         const errorObj = {
           campo: err?.campo || "monto_correcto",
           mensaje: err?.mensaje || (typeof err === "string" ? err : "Error al corregir el movimiento"),
@@ -491,6 +649,14 @@ export function useCuentas() {
       };
     });
     const { totalIngresos, totalGastos, totalAjustes, saldoActual } = calcularTotalesCuenta(saldoIni, movs);
+    const movsOrdenados = movs
+      .map((mov, idx) => ({ mov, idx }))
+      .sort((a, b) => {
+        const cmpFecha = String(b.mov.fecha || "").localeCompare(String(a.mov.fecha || ""));
+        if (cmpFecha !== 0) return cmpFecha;
+        return b.idx - a.idx;
+      })
+      .map((item) => item.mov);
     return {
       id: cuenta.id,
       nombre: String(cuenta.nombre),
@@ -501,7 +667,7 @@ export function useCuentas() {
       total_ingresos_num: totalIngresos,
       total_gastos_num: totalGastos,
       total_ajustes_num: totalAjustes,
-      movimientos: movs,
+      movimientos: movsOrdenados,
     };
   }, [cuentaSeleccionadaId, cuentas, saldosIniciales, movimientosPorCuenta]);
   const cuentasMostradas = useMemo<CuentaItem[]>(() => {

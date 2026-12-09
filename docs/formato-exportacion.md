@@ -16,6 +16,43 @@ evento conserva su identificador, tipo, instante, dispositivo de origen y datos
 de dominio. El archivo completo se valida antes de fusionar eventos con el libro
 local.
 
+## Eventos de categorías y presupuestos
+
+El formato conserva los eventos locales de la Entrega 9 mediante las mismas
+reglas de exportación, cifrado, importación y sincronización de la Entrega 8.
+Los eventos no contienen texto de red ni credenciales sociales.
+
+### Categorías
+
+- `CategoriaCreada`: crea una categoría o subcategoría. Los datos incluyen
+  `id_categoria`, `nombre`, `tipo` (`gasto` o `ingreso`) y `id_padre` opcional.
+  Una subcategoría hereda el tipo de su padre y solo puede existir como segundo
+  nivel.
+- `CategoriaRenombrada`: contiene `id_categoria` y `nombre_nuevo`. Los movimientos
+  históricos conservan el identificador y muestran el nombre vigente proyectado.
+- `CategoriaArchivada`: contiene `id_categoria`; conserva el historial y desactiva
+  el uso nuevo de esa categoría o rama.
+- `CategoriaEliminada`: contiene `id_categoria`; solo se utiliza cuando la categoría
+  no tuvo movimientos ni presupuestos históricos.
+
+### Presupuestos
+
+- `PresupuestoDefinido`: define o reemplaza el límite desde `mes_inicio`. Los datos
+  incluyen `id_categoria`, `monto_limite` con cantidad y moneda, `umbral_porcentaje`
+  y `mes_inicio` normalizado al primer día del mes.
+- `PresupuestoEliminado`: elimina la vigencia desde `mes_inicio`; los meses anteriores
+  permanecen intactos. Los datos incluyen `id_categoria` y `mes_inicio`.
+
+Ejemplo estructurado:
+
+```json
+{"clase_evento":"PresupuestoDefinido","id":"evt-presupuesto-1","tipo":"presupuesto_definido","momento_registro":"2026-12-04T12:00:00Z","dispositivo_origen":"disp-a","datos":{"id_categoria":"alimentacion","monto_limite":{"cantidad":"60000.00","moneda":"VES"},"umbral_porcentaje":80,"mes_inicio":"2026-12-01"}}
+```
+
+Los campos de moneda y cantidad utilizan las reglas decimales existentes del
+libro. Al importar o sincronizar, los eventos se fusionan por identificador
+como hechos idempotentes.
+
 ## Exportacion cifrada
 
 El archivo cifrado es binario. Su encabezado tiene 68 bytes: el prefijo ASCII

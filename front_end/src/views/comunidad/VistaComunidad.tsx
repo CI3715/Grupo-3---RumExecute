@@ -1,9 +1,10 @@
 "use client";
-import React, { useState, useEffect, useCallback } from "react";
-import { DatosUsuario } from "../services/authService";
-import { MonedaItem } from "../types/tasas";
-import { CuentaItem } from "./ListaCuentas";
-import { formatearMonto } from "../utils/formato";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { DatosUsuario } from "../../services/authService";
+import { MonedaItem } from "../../types/tasas";
+import { CuentaItem } from "../cuentas/ListaCuentas";
+import { formatearMonto } from "../../utils/formato";
+import { useAuth } from "../../context/AuthContext";
 import {
   CuentaPorGrupo,
   PartePendienteLocal,
@@ -18,14 +19,14 @@ import {
   obtenerUltimaSincronizacion,
   obtenerRechazosColaLocal,
   descartarRechazoColaLocal,
-} from "../services/syncService";
+} from "../../services/syncService";
 import {
   CategoriaNodo,
   elegirCategoriaGrupo,
   formatearRutaCategoria,
   listarCategoriasArbol,
   obtenerCategoriaGrupoLocal,
-} from "../services/presupuestosService";
+} from "../../services/presupuestosService";
 import {
   UsuarioPublico,
   ListadoAmistades,
@@ -42,7 +43,7 @@ import {
   responderInvitacionGrupo,
   obtenerDetalleGrupo,
   registrarGastoCompartido,
-} from "../services/socialService";
+} from "../../services/socialService";
 interface VistaComunidadProps {
   usuario: DatosUsuario | null;
   monedas: MonedaItem[];
@@ -96,6 +97,10 @@ export default function VistaComunidad({
   const [valoresCustom, setValoresCustom] = useState<Record<string, string>>({});
   const [guardandoGasto, setGuardandoGasto] = useState(false);
   const [confirmandoGasto, setConfirmandoGasto] = useState(false);
+  const { contextoLibro, estadoLibro } = useAuth();
+
+  const generacionActualRef = useRef<number | undefined>(undefined);
+  generacionActualRef.current = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
 
   // Estado de Sincronización, Cuenta por Grupo, Categoría por Grupo, Pendientes y Cola Offline
   const [cuentaElegidaGrupo, setCuentaElegidaGrupo] = useState<CuentaPorGrupo | null>(null);
@@ -110,34 +115,75 @@ export default function VistaComunidad({
   const cacheKeySocial = usuario ? `cuentas_claras_cache_social_${usuario.id}` : null;
 
   const refrescarEstadoLocalSync = useCallback(async (grupoIdActual?: string) => {
-    const [pend, cola] = await Promise.all([listarPartesPendientes(), listarColaOffline()]);
+    const generacionOperacion =
+      estadoLibro === "listo" &&
+      contextoLibro &&
+      usuario &&
+      contextoLibro.usuario_id === usuario.id
+        ? contextoLibro.generacion
+        : undefined;
+
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && generacionOperacion === undefined) {
+      return;
+    }
+
+    const [pend, cola] = await Promise.all([
+      listarPartesPendientes(generacionOperacion),
+      listarColaOffline(generacionOperacion),
+    ]);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
+
     setPartesPendientes(pend);
     setColaOffline(cola);
     setRechazosCola(obtenerRechazosColaLocal());
     setUltimaSync(obtenerUltimaSincronizacion());
     if (grupoIdActual) {
-      const c = await obtenerCuentaGrupo(grupoIdActual);
+      const c = await obtenerCuentaGrupo(grupoIdActual, generacionOperacion);
+
+      if (enTauri && generacionActualRef.current !== generacionOperacion) {
+        return;
+      }
+
       setCuentaElegidaGrupo(c);
       setCategoriaGrupoId(obtenerCategoriaGrupoLocal(grupoIdActual));
     }
     listarCategoriasArbol()
-      .then((lista) => setCategoriasArbolGasto(lista.filter((c) => c.tipo === "gasto" && !c.archivada)))
+      .then((lista) => {
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
+        setCategoriasArbolGasto(lista.filter((c) => c.tipo === "gasto" && !c.archivada));
+      })
       .catch(() => {});
-  }, []);
+  }, [
+    usuario?.id,
+    estadoLibro,
+    contextoLibro?.generacion,
+    contextoLibro?.usuario_id,
+  ]);
 
   const cargarDatos = useCallback(async () => {
     if (!usuario) return;
-    refrescarEstadoLocalSync(grupoActivo?.id);
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    const generacionOperacion = estadoLibro === "listo" && contextoLibro?.usuario_id === usuario.id
+      ? contextoLibro.generacion : undefined;
+    if (enTauri && generacionOperacion === undefined) return;
+    void refrescarEstadoLocalSync(grupoActivo?.id).catch(() => {});
     if (servidorOffline) return;
     try {
       const [am, gr] = await Promise.all([listarAmistades(), listarGrupos()]);
+      if (enTauri && generacionActualRef.current !== generacionOperacion) return;
       setAmistades(am);
       setListadoGrupos(gr);
       if (cacheKeySocial && typeof window !== "undefined") {
         sessionStorage.setItem(cacheKeySocial, JSON.stringify({ am, gr }));
       }
     } catch {}
-  }, [usuario, grupoActivo?.id, servidorOffline, refrescarEstadoLocalSync, cacheKeySocial]);
+  }, [usuario, grupoActivo?.id, servidorOffline, refrescarEstadoLocalSync, cacheKeySocial,
+    estadoLibro, contextoLibro?.generacion, contextoLibro?.usuario_id]);
 
   const guardarCacheDetalleGrupo = useCallback(
     (det: DetalleGrupo) => {
@@ -151,16 +197,29 @@ export default function VistaComunidad({
   const handleSincronizar = useCallback(
     async (silencioso = false) => {
       if (!usuario) return;
+
+      const generacionOperacion = estadoLibro === "listo" && contextoLibro?.usuario_id === usuario.id
+          ? contextoLibro.generacion : undefined;
+
+      const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+      if (enTauri && generacionOperacion === undefined) {
+        return;
+      }
+
       setSincronizando(true);
       if (!silencioso) setAviso(null);
       try {
-        const res = await sincronizarCambios();
+        const res = await sincronizarCambios(generacionOperacion);
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
         await refrescarEstadoLocalSync(grupoActivo?.id);
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
         if (grupoActivo?.id && (res.operaciones_offline_despachadas > 0 || res.eventos_aplicados > 0)) {
           try {
             const nuevoDetalle = await obtenerDetalleGrupo(grupoActivo.id);
-      guardarCacheDetalleGrupo(nuevoDetalle);
-      setGrupoActivo(nuevoDetalle);
+            if (enTauri && generacionActualRef.current !== generacionOperacion) return;
+            guardarCacheDetalleGrupo(nuevoDetalle);
+            setGrupoActivo(nuevoDetalle);
           } catch {}
         }
         if (!silencioso) {
@@ -183,6 +242,7 @@ export default function VistaComunidad({
           });
         }
       } catch (err: any) {
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
         const msg = err?.message || "No se pudo sincronizar con el servidor.";
         if (msg.includes("venció")) {
           setAviso({ tipo: "error", texto: "Tu sesión venció, inicia sesión de nuevo" });
@@ -194,10 +254,20 @@ export default function VistaComunidad({
           });
         }
       } finally {
-        setSincronizando(false);
+        if (!enTauri || generacionActualRef.current === generacionOperacion) {
+          setSincronizando(false);
+        }
       }
     },
-    [usuario, grupoActivo?.id, refrescarEstadoLocalSync, onSesionVencida]
+    [
+      usuario,
+      grupoActivo?.id,
+      refrescarEstadoLocalSync,
+      onSesionVencida,
+      estadoLibro,
+      contextoLibro?.generacion,
+      contextoLibro?.usuario_id,
+    ]
   );
 
   useEffect(() => {
@@ -240,8 +310,21 @@ export default function VistaComunidad({
   }, [servidorOffline]);
 
   const abrirGrupo = async (grupoId: string) => {
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    const generacionOperacion = estadoLibro === "listo" && contextoLibro && usuario &&
+      contextoLibro.usuario_id === usuario.id ? contextoLibro.generacion : undefined;
+
+    if (enTauri && generacionOperacion === undefined) return;
+
     setAviso(null);
-    const cuentaAsig = await obtenerCuentaGrupo(grupoId);
+
+    const cuentaAsig = await obtenerCuentaGrupo(grupoId, generacionOperacion);
+
+    if (enTauri && generacionActualRef.current !== generacionOperacion) {
+      return;
+    }
+
     setCuentaElegidaGrupo(cuentaAsig);
 
     if (typeof window !== "undefined" && usuario) {
@@ -262,6 +345,7 @@ export default function VistaComunidad({
 
     try {
       const det = await obtenerDetalleGrupo(grupoId);
+      if (enTauri && generacionActualRef.current !== generacionOperacion) return;
       guardarCacheDetalleGrupo(det);
       setGrupoActivo(det);
       setPagadorId(usuario?.id || det.miembros[0]?.usuario_id || "");
@@ -269,6 +353,7 @@ export default function VistaComunidad({
       setValoresCustom({});
       setSubVista("detalle_grupo");
     } catch (e: any) {
+      if (enTauri && generacionActualRef.current !== generacionOperacion) return;
       if (!grupoActivo) {
         setAviso({ tipo: "error", texto: e?.message || "No se pudo abrir el grupo." });
       }
@@ -303,6 +388,26 @@ export default function VistaComunidad({
       setConfirmandoGasto(true);
       return;
     }
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    const generacionOperacion =
+      estadoLibro === "listo" &&
+      contextoLibro &&
+      usuario &&
+      contextoLibro.usuario_id === usuario.id
+        ? contextoLibro.generacion
+        : undefined;
+
+    if (enTauri && generacionOperacion === undefined) {
+      setAviso({
+        tipo: "error",
+        texto: "El libro todavía no está preparado.",
+      });
+      return;
+    }
+
+    const sigueVigente = () => !enTauri || generacionActualRef.current === generacionOperacion;
+
     setGuardandoGasto(true);
     setAviso(null);
 
@@ -336,8 +441,13 @@ export default function VistaComunidad({
           participantes: participantesIds,
           valores: reglaDivision === "IGUALES" ? undefined : valoresStr,
           idempotency_key: claveIdempotencia,
-        });
+        }, generacionOperacion);
+
+        if (!sigueVigente()) return;
+
         await refrescarEstadoLocalSync(grupoActivo.id);
+
+        if (!sigueVigente()) return;
         setConceptoGasto("");
         setMontoGasto("");
         setValoresCustom({});
@@ -347,9 +457,14 @@ export default function VistaComunidad({
           texto: "Gasto guardado como pendiente de envío. Se enviará automáticamente al volver la conexión.",
         });
       } catch (err: any) {
-        setAviso({ tipo: "error", texto: err?.message || "No se pudo guardar el gasto." });
+        if (!sigueVigente()) return;
+            
+        setAviso({
+          tipo: "error",
+          texto: err?.message || "No se pudo guardar el gasto.",
+        });
       } finally {
-        setGuardandoGasto(false);
+        if (sigueVigente()) setGuardandoGasto(false);
       }
       return;
     }
@@ -367,7 +482,9 @@ export default function VistaComunidad({
         },
         claveIdempotencia
       );
+      if (!sigueVigente()) return;
       const nuevoDetalle = await obtenerDetalleGrupo(grupoActivo.id);
+      if (!sigueVigente()) return;
       guardarCacheDetalleGrupo(nuevoDetalle);
       setGrupoActivo(nuevoDetalle);
       setConceptoGasto("");
@@ -375,6 +492,7 @@ export default function VistaComunidad({
       setValoresCustom({});
       setMostrarFormGasto(false);
       await handleSincronizar(true);
+      if (!sigueVigente()) return;
       setAviso({ tipo: "exito", texto: "Gasto registrado y sincronizado." });
     } catch (err: any) {
       const msg = err?.message || "";
@@ -385,6 +503,8 @@ export default function VistaComunidad({
         msg.toLowerCase().includes("conexión");
 
       if (esFalloRed) {
+        if (!sigueVigente()) return;
+
         await encolarGastoOffline({
           grupo_id: grupoActivo.id,
           concepto: conceptoGasto.trim(),
@@ -394,8 +514,13 @@ export default function VistaComunidad({
           participantes: participantesIds,
           valores: reglaDivision === "IGUALES" ? undefined : valoresStr,
           idempotency_key: claveIdempotencia,
-        });
+        }, generacionOperacion);
+
+        if (!sigueVigente()) return;
+
         await refrescarEstadoLocalSync(grupoActivo.id);
+
+        if (!sigueVigente()) return;
         setConceptoGasto("");
         setMontoGasto("");
         setValoresCustom({});
@@ -404,12 +529,14 @@ export default function VistaComunidad({
           tipo: "exito",
           texto: "Sin conexión: el gasto quedó como pendiente de envío y se enviará automáticamente al reconectar.",
         });
-      } else {
+      } else if (sigueVigente()) {
         setAviso({ tipo: "error", texto: msg || "Ocurrió un error al registrar el gasto." });
       }
     } finally {
-      setGuardandoGasto(false);
-      setConfirmandoGasto(false);
+      if (sigueVigente()) {
+        setGuardandoGasto(false);
+        setConfirmandoGasto(false);
+      }
     }
   };
   return (
@@ -589,8 +716,39 @@ export default function VistaComunidad({
                           const cid = e.target.value;
                           if (!cid) return;
                           await ejecutarAccion(async () => {
-                            await elegirCuentaGrupo(p.grupo_id, cid, p.moneda);
+                            const generacionOperacion =
+                              estadoLibro === "listo" &&
+                              contextoLibro &&
+                              usuario &&
+                              contextoLibro.usuario_id === usuario.id
+                                ? contextoLibro.generacion
+                                : undefined;
+                          
+                            const enTauri =
+                              typeof window !== "undefined" &&
+                              "__TAURI_INTERNALS__" in window;
+                          
+                            if (enTauri && generacionOperacion === undefined) {
+                              throw new Error("El libro todavía no está preparado.");
+                            }
+                          
+                            await elegirCuentaGrupo(
+                              p.grupo_id,
+                              cid,
+                              p.moneda,
+                              generacionOperacion
+                            );
+                          
+                            if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                              return;
+                            }
+                          
                             await refrescarEstadoLocalSync(grupoActivo?.id);
+                          
+                            if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                              return;
+                            }
+                          
                             setAviso({
                               tipo: "exito",
                               texto: `Cuenta asignada a '${p.nombre_grupo}' y gasto aplicado.`,
@@ -1009,10 +1167,43 @@ export default function VistaComunidad({
                     const nuevaCuentaId = e.target.value;
                     if (!nuevaCuentaId) return;
                     await ejecutarAccion(async () => {
-                      const res = await elegirCuentaGrupo(grupoActivo.id, nuevaCuentaId, grupoActivo.moneda);
+                      const generacionOperacion =
+                        estadoLibro === "listo" &&
+                        contextoLibro &&
+                        usuario &&
+                        contextoLibro.usuario_id === usuario.id
+                          ? contextoLibro.generacion
+                          : undefined;
+                    
+                      const enTauri =
+                        typeof window !== "undefined" &&
+                        "__TAURI_INTERNALS__" in window;
+                    
+                      if (enTauri && generacionOperacion === undefined) {
+                        throw new Error("El libro todavía no está preparado.");
+                      }
+                    
+                      const res = await elegirCuentaGrupo(
+                        grupoActivo.id,
+                        nuevaCuentaId,
+                        grupoActivo.moneda,
+                        generacionOperacion
+                      );
+                    
+                      if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                        return;
+                      }
+                    
                       await refrescarEstadoLocalSync(grupoActivo.id);
+                    
+                      if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                        return;
+                      }
+                    
                       const nombreCta =
-                        cuentasPersonales.find((c) => c.id === nuevaCuentaId)?.nombre || nuevaCuentaId;
+                        cuentasPersonales.find((c) => c.id === nuevaCuentaId)?.nombre ||
+                        nuevaCuentaId;
+                    
                       setAviso({
                         tipo: "exito",
                         texto:

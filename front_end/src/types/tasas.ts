@@ -65,7 +65,6 @@ export interface SubtotalPatrimonio {
   subtotal_formateado: string;
   cantidad_cuentas: number;
   tasa_vigente: number | null;
-  subtotal_convertido: number | null;
   subtotal_convertido_formateado: string | null;
 }
 

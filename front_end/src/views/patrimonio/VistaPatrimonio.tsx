@@ -5,8 +5,8 @@ import {
   ResumenPatrimonioData,
   MonedaItem,
   EntradaRegistroTasa,
-} from "../types/tasas";
-import { obtenerFechaHoyISO } from "../services/tasasService";
+} from "../../types/tasas";
+import { obtenerFechaHoyISO } from "../../services/tasasService";
 
 interface VistaPatrimonioProps {
   data: ResumenPatrimonioData;

@@ -42,6 +42,39 @@ struct CuentaProyectada {
     saldo: Monto,
 }
 
+pub(crate) struct ContextoCalculoPatrimonio {
+    pub moneda_base: MonedaBaseProyeccion,
+    tasas: Vec<TasaCambioProyeccion>,
+}
+
+pub(crate) fn preparar_contexto_calculo_patrimonio(
+    eventos: &[EventoLibro],
+) -> Result<ContextoCalculoPatrimonio, ErrorDominio> {
+    let catalogo = catalogo_desde_eventos(eventos)?;
+    let codigo_base = moneda_base_desde_eventos(eventos);
+    let decimales_base = catalogo.decimales(&codigo_base)?;
+    let tasas = tasas_activas_desde_eventos(eventos)?
+        .into_iter()
+        .map(|identificada| TasaCambioProyeccion {
+            id: identificada.id,
+            origen: identificada.tasa.par.origen.to_string(),
+            destino: identificada.tasa.par.destino.to_string(),
+            valor: identificada.tasa.valor,
+            fecha_vigencia: identificada.tasa.fecha.to_string(),
+            fuente: identificada.tasa.fuente,
+            orden_registro: identificada.orden_registro,
+        })
+        .collect();
+
+    Ok(ContextoCalculoPatrimonio {
+        moneda_base: MonedaBaseProyeccion {
+            codigo: codigo_base.to_string(),
+            decimales: decimales_base,
+        },
+        tasas,
+    })
+}
+
 pub fn consultar_patrimonio(
     repo: &dyn RepositorioLibro,
     reloj: &dyn Reloj,
@@ -61,25 +94,21 @@ pub fn consultar_patrimonio(
     };
     validar_fecha_no_futura(fecha_consulta, ahora)?;
 
-    let catalogo = catalogo_desde_eventos(&eventos)?;
-    let codigo_base = moneda_base_desde_eventos(&eventos);
-    let decimales_base = catalogo.decimales(&codigo_base)?;
-    let cuentas = reconstruir_cuentas(&eventos, fecha_consulta)?;
-    let tasas = tasas_activas_desde_eventos(&eventos)?
-        .into_iter()
-        .map(|identificada| TasaCambioProyeccion {
-            id: identificada.id,
-            origen: identificada.tasa.par.origen.to_string(),
-            destino: identificada.tasa.par.destino.to_string(),
-            valor: identificada.tasa.valor,
-            fecha_vigencia: identificada.tasa.fecha.to_string(),
-            fuente: identificada.tasa.fuente,
-            orden_registro: identificada.orden_registro,
-        })
-        .collect::<Vec<_>>();
+    let contexto = preparar_contexto_calculo_patrimonio(&eventos)?;
+    let eventos_ordenados = EventoLibro::ordenar_determinista(&eventos);
+    calcular_patrimonio_en_fecha(&eventos_ordenados, fecha_consulta, None, &contexto)
+        .map_err(ErrorConsultarPatrimonio::Validacion)
+}
 
-    let cuentas = cuentas
+pub(crate) fn calcular_patrimonio_en_fecha(
+    eventos_ordenados: &[&EventoLibro],
+    fecha_consulta: NaiveDate,
+    id_cuenta: Option<&str>,
+    contexto: &ContextoCalculoPatrimonio,
+) -> Result<PatrimonioDto, ErrorDominio> {
+    let cuentas = reconstruir_cuentas(eventos_ordenados, fecha_consulta)?
         .into_iter()
+        .filter(|proyectada| id_cuenta.is_none_or(|id| proyectada.cuenta.id == id))
         .map(|proyectada| CuentaPatrimonioProyeccion {
             id: proyectada.cuenta.id,
             nombre: proyectada.cuenta.nombre,
@@ -91,25 +120,20 @@ pub fn consultar_patrimonio(
 
     calcular_patrimonio(
         &fecha_consulta.to_string(),
-        &MonedaBaseProyeccion {
-            codigo: codigo_base.to_string(),
-            decimales: decimales_base,
-        },
+        &contexto.moneda_base,
         &cuentas,
-        &tasas,
+        &contexto.tasas,
     )
-    .map_err(|error| {
-        ErrorConsultarPatrimonio::Validacion(ErrorDominio::new(error.campo, error.mensaje))
-    })
+    .map_err(|error| ErrorDominio::new(error.campo, error.mensaje))
 }
 
 fn reconstruir_cuentas(
-    eventos: &[EventoLibro],
+    eventos_ordenados: &[&EventoLibro],
     fecha_consulta: NaiveDate,
 ) -> Result<Vec<CuentaProyectada>, ErrorDominio> {
     let mut cuentas: Vec<CuentaProyectada> = Vec::new();
     let mut eventos_vistos = HashSet::new();
-    for evento in EventoLibro::ordenar_determinista(eventos) {
+    for evento in eventos_ordenados {
         if !eventos_vistos.insert(evento.id().to_string()) {
             continue;
         }
@@ -119,7 +143,7 @@ fn reconstruir_cuentas(
                 datos,
                 momento_registro,
                 ..
-            } if momento_registro.date_naive() <= fecha_consulta => {
+            } if momento_registro.with_timezone(&chrono::Local).date_naive() <= fecha_consulta => {
                 cuentas.push(CuentaProyectada {
                     cuenta: Cuenta {
                         id: datos.id_cuenta.clone(),
@@ -296,6 +320,10 @@ pub fn calcular_patrimonio(
                 moneda_original: cuenta.moneda.clone(),
                 tasa_aplicada: Some("1".to_string()),
                 saldo_convertido: Some(cuenta.saldo.to_string()),
+                saldo_convertido_formateado: Some(formatear_decimal(
+                    cuenta.saldo.round_dp(moneda_base.decimales),
+                    moneda_base.decimales,
+                ))
             });
             continue;
         }
@@ -352,6 +380,10 @@ pub fn calcular_patrimonio(
                 moneda_original: cuenta.moneda.clone(),
                 tasa_aplicada: Some(factor.normalize().to_string()),
                 saldo_convertido: Some(convertido.to_string()),
+                saldo_convertido_formateado: Some(formatear_decimal(
+                    convertido.round_dp(moneda_base.decimales),
+                    moneda_base.decimales,
+                ))
             });
         } else {
             if cuenta.saldo != Decimal::ZERO && tasa_faltante.is_none() {
@@ -378,17 +410,63 @@ pub fn calcular_patrimonio(
                 } else {
                     None
                 },
+                saldo_convertido_formateado: if cuenta.saldo == Decimal::ZERO {
+                    Some(formatear_decimal(
+                        Decimal::ZERO,
+                        moneda_base.decimales,
+                    ))
+                } else {
+                    None
+                },
             });
         }
     }
 
     let subtotales = subtotales
         .into_iter()
-        .map(|(moneda, total)| SubtotalPatrimonioDto {
-            moneda,
-            total: total.to_string(),
+        .map(|(moneda, total)| {
+            let mut convertido = Some(Decimal::ZERO);
+        
+            for cuenta in cuentas_dto
+                .iter()
+                .filter(|c| c.moneda_original == moneda)
+            {
+                let Some(valor) = &cuenta.saldo_convertido else {
+                    convertido = None;
+                    break;
+                };
+            
+                let monto = Decimal::from_str_exact(valor).map_err(|_| {
+                    error_validacion(
+                        "saldo_convertido",
+                        "No se pudo interpretar el saldo convertido.",
+                    )
+                })?;
+            
+                let acumulado = convertido.unwrap();
+            
+                convertido = Some(
+                    acumulado.checked_add(monto).ok_or_else(|| {
+                        error_validacion(
+                            "subtotal_convertido",
+                            "El subtotal excede la precisión decimal permitida.",
+                        )
+                    })?,
+                );
+            }
+        
+            Ok(SubtotalPatrimonioDto {
+                moneda,
+                total: total.to_string(),
+                subtotal_convertido_formateado: convertido.map(|valor| {
+                    formatear_decimal(
+                        valor.round_dp(moneda_base.decimales),
+                        moneda_base.decimales,
+                    )
+                }),
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, ErrorValidacionDto>>()?;
 
     let total_consolidado = if tasa_faltante.is_none() {
         Some(formatear_decimal(
@@ -402,6 +480,7 @@ pub fn calcular_patrimonio(
     Ok(PatrimonioDto {
         fecha_consulta: fecha_consulta.to_string(),
         moneda_base: moneda_base.codigo.clone(),
+        decimales_base: moneda_base.decimales,
         cuentas: cuentas_dto,
         subtotales,
         tasas_usadas,

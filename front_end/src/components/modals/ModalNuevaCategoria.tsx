@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import SelectorEmoji from "./SelectorEmoji";
+import SelectorEmoji from "../ui/SelectorEmoji";
 
 export interface EntradaNuevaCategoriaForm {
   nombre: string;
