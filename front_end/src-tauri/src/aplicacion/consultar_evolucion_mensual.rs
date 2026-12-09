@@ -1,9 +1,9 @@
-use crate::aplicacion::rango_mensual::{meses_del_rango, resolver_rango_mensual};
 use crate::aplicacion::proyeccion_gastos::{
     construir_contexto_conversion, proyectar_gastos_efectivos, sumar_gastos_en_moneda_base,
     GastoProyectado, TasaFaltanteDto,
 };
 use crate::aplicacion::puertos::{ErrorRepositorio, Reloj, RepositorioLibro};
+use crate::aplicacion::rango_mensual::{meses_del_rango, resolver_rango_mensual};
 use crate::dominio::errores::ErrorDominio;
 use crate::dominio::evento::EventoLibro;
 use crate::dominio::movimiento::TipoMovimiento;
@@ -211,22 +211,141 @@ pub fn consultar_evolucion_mensual(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dominio::evento::{
+        DatosGastoDeGrupoAplicado, DatosMovimientoCorregido, DatosMovimientoRegistrado,
+        DatosTasaRegistrada,
+    };
+    use crate::dominio::moneda::CodigoMoneda;
+    use crate::dominio::monto::Monto;
+    use crate::dominio::tasa_cambio::ParMonedas;
+    use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
     use chrono::{DateTime, TimeZone, Utc};
 
-    use crate::aplicacion::puertos::Reloj;
-    use crate::infraestructura::memoria_repo::RepositorioLibroEnMemoria;
+    // ---------- Ayudantes (no son pruebas, solo evitan repetir código) ----------
 
+    // Reloj falso: siempre dice que "hoy" es 2026-12-20.
     struct RelojFijo(DateTime<Utc>);
-
     impl Reloj for RelojFijo {
         fn ahora(&self) -> DateTime<Utc> {
             self.0
         }
     }
 
+    fn reloj() -> RelojFijo {
+        RelojFijo(
+            Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0)
+                .single()
+                .unwrap(),
+        )
+    }
+
+    fn d(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    // Decimal::new(1050, 2) es 10.50: "1050 con 2 decimales".
+    fn dec(centavos: i64) -> Decimal {
+        Decimal::new(centavos, 2)
+    }
+
+    fn momento(mes: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, mes, 1, 0, 0, 0)
+            .single()
+            .unwrap()
+    }
+
+    fn mov(
+        id: &str,
+        cuenta: &str,
+        tipo: TipoMovimiento,
+        centavos: i64,
+        moneda: CodigoMoneda,
+        fecha: NaiveDate,
+    ) -> EventoLibro {
+        EventoLibro::nuevo_movimiento_registrado(
+            format!("evt-{id}"),
+            momento(1),
+            "disp-a",
+            DatosMovimientoRegistrado {
+                id_movimiento: id.to_string(),
+                id_cuenta: cuenta.to_string(),
+                tipo,
+                monto: Monto::new(dec(centavos), moneda),
+                categoria: None,
+                fecha,
+                descripcion: "prueba".to_string(),
+            },
+        )
+    }
+
+    fn gasto(id: &str, cuenta: &str, centavos: i64, fecha: NaiveDate) -> EventoLibro {
+        mov(
+            id,
+            cuenta,
+            TipoMovimiento::Gasto,
+            centavos,
+            CodigoMoneda::USD,
+            fecha,
+        )
+    }
+
+    fn ingreso(id: &str, cuenta: &str, centavos: i64, fecha: NaiveDate) -> EventoLibro {
+        mov(
+            id,
+            cuenta,
+            TipoMovimiento::Ingreso,
+            centavos,
+            CodigoMoneda::USD,
+            fecha,
+        )
+    }
+
+    fn repo_con(eventos: Vec<EventoLibro>) -> RepositorioLibroEnMemoria {
+        let mut repo = RepositorioLibroEnMemoria::nuevo();
+        for e in eventos {
+            repo.guardar(e).unwrap();
+        }
+        repo
+    }
+
+    fn entrada(
+        inicio: Option<&str>,
+        fin: Option<&str>,
+        cuenta: Option<&str>,
+    ) -> EntradaEvolucionMensual {
+        EntradaEvolucionMensual {
+            mes_inicio: inicio.map(String::from),
+            mes_fin: fin.map(String::from),
+            id_cuenta: cuenta.map(String::from),
+        }
+    }
+
+    // Busca un mes por su texto "YYYY-MM" dentro del informe.
+    fn mes<'a>(informe: &'a InformeEvolucionMensualDto, ym: &str) -> &'a MesEvolucionDto {
+        informe.puntos.iter().find(|m| m.mes == ym).unwrap()
+    }
+
+    // Consulta de enero a marzo de 2026 (rango fijo para varias pruebas).
+    fn consultar_q1(
+        repo: &RepositorioLibroEnMemoria,
+        cuenta: Option<&str>,
+    ) -> InformeEvolucionMensualDto {
+        consultar_evolucion_mensual(
+            repo,
+            &reloj(),
+            entrada(Some("2026-01"), Some("2026-03"), cuenta),
+        )
+        .unwrap()
+    }
+
+    // ---------- Pruebas de contrato y rango mensual ----------
+
     #[test]
     fn contrato_ipc_devuelve_puntos_y_cierra_el_mes_actual_en_hoy() {
-        let hoy = Utc.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).single().unwrap();
+        let hoy = Utc
+            .with_ymd_and_hms(2026, 12, 8, 12, 0, 0)
+            .single()
+            .unwrap();
         let reloj = RelojFijo(hoy);
         let repo = RepositorioLibroEnMemoria::nuevo();
 
@@ -244,5 +363,253 @@ mod tests {
         let json = serde_json::to_value(informe).unwrap();
         assert!(json.get("puntos").is_some());
         assert!(json.get("meses").is_none());
+    }
+
+    #[test]
+    fn meses_del_rango_cruza_el_anio() {
+        let meses = meses_del_rango(d(2025, 11, 15), d(2026, 2, 3));
+        assert_eq!(meses, vec![(2025, 11), (2025, 12), (2026, 1), (2026, 2)]);
+    }
+
+    // ---------- Pruebas del caso de uso ----------
+
+    #[test]
+    fn un_mes_con_ingresos_y_gastos_calcula_neto() {
+        let repo = repo_con(vec![
+            ingreso("i1", "cta-1", 100000, d(2026, 1, 5)), // 1000.00
+            gasto("g1", "cta-1", 25000, d(2026, 1, 10)),   // 250.00
+            gasto("g2", "cta-1", 5050, d(2026, 1, 20)),    // 50.50
+        ]);
+        let informe = consultar_q1(&repo, None);
+        let enero = mes(&informe, "2026-01");
+
+        assert_eq!(enero.ingresos, Some(dec(100000)));
+        assert_eq!(enero.gastos, Some(dec(30050)));
+        assert_eq!(enero.neto, Some(dec(69950)));
+        assert!(enero.tasas_faltantes.is_empty());
+        assert_eq!(informe.moneda_base, "USD");
+    }
+
+    #[test]
+    fn meses_sin_movimientos_aparecen_en_cero() {
+        let repo = repo_con(vec![gasto("g1", "cta-1", 1000, d(2026, 1, 5))]);
+        let informe = consultar_q1(&repo, None);
+
+        assert_eq!(informe.puntos.len(), 3);
+        let feb = mes(&informe, "2026-02");
+        assert_eq!(feb.ingresos, Some(Decimal::ZERO));
+        assert_eq!(feb.gastos, Some(Decimal::ZERO));
+        assert_eq!(feb.neto, Some(Decimal::ZERO));
+    }
+
+    #[test]
+    fn libro_vacio_devuelve_doce_meses_por_defecto() {
+        let repo = repo_con(vec![]);
+        let informe =
+            consultar_evolucion_mensual(&repo, &reloj(), entrada(None, None, None)).unwrap();
+
+        assert_eq!(informe.puntos.len(), 12);
+        assert_eq!(informe.puntos.first().unwrap().mes, "2026-01");
+        assert_eq!(informe.puntos.last().unwrap().mes, "2026-12");
+    }
+
+    #[test]
+    fn convierte_a_moneda_base_con_la_tasa_vigente() {
+        let tasa = EventoLibro::nuevo_tasa_registrada(
+            "evt-tasa",
+            momento(1),
+            "disp-a",
+            DatosTasaRegistrada {
+                par_monedas: ParMonedas::nuevo(CodigoMoneda::EUR, CodigoMoneda::USD).unwrap(),
+                valor: Decimal::new(110, 2), // 1 EUR = 1.10 USD
+                fecha: d(2026, 1, 1),
+                fuente: "prueba".to_string(),
+            },
+        );
+        let repo = repo_con(vec![
+            tasa,
+            mov(
+                "g1",
+                "cta-1",
+                TipoMovimiento::Gasto,
+                10000,
+                CodigoMoneda::EUR,
+                d(2026, 2, 10),
+            ),
+        ]);
+        let informe = consultar_q1(&repo, None);
+
+        // 100.00 EUR * 1.10 = 110.00 USD
+        assert_eq!(mes(&informe, "2026-02").gastos, Some(dec(11000)));
+    }
+
+    #[test]
+    fn tasa_faltante_marca_solo_ese_mes_sin_valor_parcial() {
+        let repo = repo_con(vec![
+            gasto("g1", "cta-1", 5000, d(2026, 2, 10)), // USD, sin problema
+            mov(
+                "g2",
+                "cta-1",
+                TipoMovimiento::Gasto,
+                7000,
+                CodigoMoneda::EUR,
+                d(2026, 3, 10),
+            ),
+            ingreso("i1", "cta-1", 90000, d(2026, 3, 1)),
+        ]);
+        let informe = consultar_q1(&repo, None);
+
+        let marzo = mes(&informe, "2026-03");
+        assert_eq!(marzo.gastos, None);
+        assert_eq!(marzo.neto, None); // no se inventa un neto
+        assert_eq!(marzo.ingresos, Some(dec(90000))); // los ingresos sí se calcularon
+        assert_eq!(marzo.tasas_faltantes.len(), 1);
+        assert_eq!(marzo.tasas_faltantes[0].moneda_origen, "EUR");
+        assert_eq!(marzo.tasas_faltantes[0].moneda_destino, "USD");
+        assert_eq!(marzo.tasas_faltantes[0].fecha, d(2026, 3, 10));
+
+        // Febrero no se contamina.
+        let feb = mes(&informe, "2026-02");
+        assert_eq!(feb.gastos, Some(dec(5000)));
+        assert!(feb.tasas_faltantes.is_empty());
+    }
+
+    #[test]
+    fn ajuste_reemplaza_el_monto_de_un_gasto_y_de_un_ingreso() {
+        let ajuste = |id: &str, original: &str, antes: i64, despues: i64| {
+            EventoLibro::nuevo_movimiento_corregido(
+                format!("evt-{id}"),
+                momento(6),
+                "disp-a",
+                DatosMovimientoCorregido {
+                    id_ajuste: id.to_string(),
+                    id_cuenta: "cta-1".to_string(),
+                    id_movimiento_original: original.to_string(),
+                    monto_ajuste: Monto::new(dec(despues - antes), CodigoMoneda::USD),
+                    monto_original: Monto::new(dec(antes), CodigoMoneda::USD),
+                    monto_nuevo: Monto::new(dec(despues), CodigoMoneda::USD),
+                    fecha: d(2026, 6, 1),
+                    descripcion: "ajuste".to_string(),
+                },
+            )
+        };
+        let repo = repo_con(vec![
+            gasto("g1", "cta-1", 10000, d(2026, 1, 10)),
+            ingreso("i1", "cta-1", 50000, d(2026, 1, 12)),
+            ajuste("aj-g", "g1", 10000, 8000),  // gasto 100 -> 80
+            ajuste("aj-i", "i1", 50000, 45000), // ingreso 500 -> 450
+        ]);
+        let informe = consultar_q1(&repo, None);
+        let enero = mes(&informe, "2026-01");
+
+        assert_eq!(enero.gastos, Some(dec(8000)));
+        assert_eq!(enero.ingresos, Some(dec(45000)));
+        assert_eq!(enero.neto, Some(dec(37000)));
+    }
+
+    #[test]
+    fn incluye_partes_de_gastos_de_grupo() {
+        let parte = EventoLibro::nuevo_gasto_de_grupo_aplicado(
+            momento(3),
+            "disp-a",
+            DatosGastoDeGrupoAplicado {
+                id_evento_servidor: "srv-1".to_string(),
+                id_movimiento: "mov-grupo-1".to_string(),
+                id_cuenta: "cta-1".to_string(),
+                grupo_id: "grupo-1".to_string(),
+                nombre_grupo: "Viaje".to_string(),
+                gasto_id: "gasto-1".to_string(),
+                concepto: "Cena".to_string(),
+                monto: Monto::new(dec(3000), CodigoMoneda::USD),
+                fecha: Utc
+                    .with_ymd_and_hms(2026, 3, 10, 12, 0, 0)
+                    .single()
+                    .unwrap(),
+            },
+        )
+        .unwrap();
+        let repo = repo_con(vec![parte]);
+        let informe = consultar_q1(&repo, None);
+
+        assert_eq!(mes(&informe, "2026-03").gastos, Some(dec(3000)));
+    }
+
+    #[test]
+    fn filtro_por_cuenta_solo_suma_esa_cuenta() {
+        let repo = repo_con(vec![
+            gasto("g1", "cta-1", 1000, d(2026, 1, 5)),
+            gasto("g2", "cta-2", 9000, d(2026, 1, 6)),
+            ingreso("i1", "cta-2", 20000, d(2026, 1, 7)),
+        ]);
+        let informe = consultar_q1(&repo, Some("cta-1"));
+        let enero = mes(&informe, "2026-01");
+
+        assert_eq!(enero.gastos, Some(dec(1000)));
+        assert_eq!(enero.ingresos, Some(Decimal::ZERO));
+    }
+
+    #[test]
+    fn movimientos_fuera_del_rango_no_cuentan() {
+        let repo = repo_con(vec![
+            gasto("g1", "cta-1", 1000, d(2025, 12, 31)), // antes
+            gasto("g2", "cta-1", 2000, d(2026, 2, 10)),  // dentro
+            gasto("g3", "cta-1", 4000, d(2026, 4, 1)),   // después
+        ]);
+        let informe = consultar_q1(&repo, None);
+
+        let total: Decimal = informe.puntos.iter().filter_map(|m| m.gastos).sum();
+        assert_eq!(total, dec(2000));
+    }
+
+    #[test]
+    fn el_31_de_enero_y_el_1_de_febrero_caen_en_meses_distintos() {
+        let repo = repo_con(vec![
+            gasto("g1", "cta-1", 1000, d(2026, 1, 31)),
+            gasto("g2", "cta-1", 2000, d(2026, 2, 1)),
+        ]);
+        let informe = consultar_q1(&repo, None);
+
+        assert_eq!(mes(&informe, "2026-01").gastos, Some(dec(1000)));
+        assert_eq!(mes(&informe, "2026-02").gastos, Some(dec(2000)));
+    }
+
+    #[test]
+    fn la_suma_decimal_es_exacta() {
+        let repo = repo_con(vec![
+            gasto("g1", "cta-1", 10, d(2026, 1, 5)), // 0.10
+            gasto("g2", "cta-1", 20, d(2026, 1, 6)), // 0.20
+        ]);
+        let informe = consultar_q1(&repo, None);
+
+        assert_eq!(mes(&informe, "2026-01").gastos, Some(Decimal::new(3, 1))); // 0.3
+    }
+
+    #[test]
+    fn rango_invertido_da_error_legible() {
+        let repo = repo_con(vec![]);
+        let resultado = consultar_evolucion_mensual(
+            &repo,
+            &reloj(),
+            entrada(Some("2026-05"), Some("2026-01"), None),
+        );
+
+        let Err(ErrorEvolucionMensual::Validacion(e)) = resultado else {
+            panic!("se esperaba un error de validación");
+        };
+        assert_eq!(e.campo, "mes_inicio");
+        assert!(!e.mensaje.contains("INV-"));
+        assert!(!e.mensaje.contains("RF-"));
+    }
+
+    #[test]
+    fn fecha_con_formato_invalido_da_error() {
+        let repo = repo_con(vec![]);
+        let resultado =
+            consultar_evolucion_mensual(&repo, &reloj(), entrada(Some("01/2026"), None, None));
+
+        let Err(ErrorEvolucionMensual::Validacion(e)) = resultado else {
+            panic!("se esperaba un error de validación");
+        };
+        assert_eq!(e.campo, "mes_inicio");
     }
 }
