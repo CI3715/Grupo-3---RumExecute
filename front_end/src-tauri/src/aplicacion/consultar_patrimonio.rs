@@ -119,7 +119,7 @@ fn reconstruir_cuentas(
                 datos,
                 momento_registro,
                 ..
-            } if momento_registro.date_naive() <= fecha_consulta => {
+            } if momento_registro.with_timezone(&chrono::Local).date_naive() <= fecha_consulta => {
                 cuentas.push(CuentaProyectada {
                     cuenta: Cuenta {
                         id: datos.id_cuenta.clone(),

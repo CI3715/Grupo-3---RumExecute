@@ -396,6 +396,38 @@ export function resolverTasaVigente(
   return null;
 }
 
+// Normaliza exclusivamente la presentación. Los importes originales y cálculos
+// permanecen intactos en Rust/SQLite. Redondea a la precisión de visualización
+// con aritmética decimal entera para evitar errores de punto flotante.
+function formatearDecimalPatrimonio(
+  valor: string,
+  moneda: string,
+  decimales: number
+): string {
+  const limpio = valor.trim();
+  if (!/^-?[0-9]+([.][0-9]+)?$/.test(limpio)) {
+    throw new Error("Importe decimal inválido en patrimonio.");
+  }
+  if (!Number.isInteger(decimales) || decimales < 0 || decimales > 8) {
+    throw new Error("Precisión de moneda inválida.");
+  }
+  const negativo = limpio.startsWith("-");
+  const absoluto = negativo ? limpio.slice(1) : limpio;
+  const [entero, fraccion = ""] = absoluto.split(".");
+  const retenida = fraccion.slice(0, decimales).padEnd(decimales, "0");
+  const sobrante = fraccion.slice(decimales);
+  const escala = 10n ** BigInt(decimales);
+  let unidades = BigInt(entero) * escala + BigInt(retenida || "0");
+  if (sobrante.length > 0 && sobrante[0] >= "5") unidades += 1n;
+  const redondeadoEntero = (unidades / escala).toString();
+  const redondeadoFraccion = decimales > 0
+    ? "." + (unidades % escala).toString().padStart(decimales, "0")
+    : "";
+  const texto = (negativo && unidades !== 0n ? "-" : "") +
+    redondeadoEntero + redondeadoFraccion;
+  return formatearMontoDecimal(texto, moneda, decimales);
+}
+
 function adaptarResumenPatrimonioRust(
   res: any,
   fechaConsulta: string,
@@ -421,6 +453,7 @@ function adaptarResumenPatrimonioRust(
 
   const cuentasAdaptadas: CuentaPatrimonioItem[] = (res.cuentas || []).map((c: any) => {
     const saldoOrig = Number(c.saldo_original ?? c.saldoOriginal ?? c.saldo ?? 0);
+    const monOrig = c.moneda_original || c.monedaOriginal || c.moneda;
 
     const tasaUsada = tasasUsadas.find(
       (t: any) =>
@@ -433,7 +466,6 @@ function adaptarResumenPatrimonioRust(
         Number(t.valor) === Number(c.tasa_aplicada)
     );
 
-    const monOrig = c.moneda_original || c.monedaOriginal || c.moneda;
     const decimalesOriginales = monedas.find((m) => m.codigo === monOrig)?.decimales ?? 2;
     const saldoConv = c.saldo_convertido !== undefined && c.saldo_convertido !== null ? Number(c.saldo_convertido) : null;
     return {
@@ -444,7 +476,7 @@ function adaptarResumenPatrimonioRust(
       simbolo_original: c.simbolo_original || c.simboloOriginal || (monOrig === "VES" ? "Bs." : monOrig === "USD" ? "$" : monOrig === "EUR" ? "€" : monOrig),
       saldo_original: saldoOrig,
       saldo_original_formateado: typeof c.saldo_original === "string"
-          ? formatearMontoDecimal(c.saldo_original, monOrig, decimalesOriginales)
+          ? formatearDecimalPatrimonio(c.saldo_original, monOrig, decimalesOriginales)
           : formatearMonto(saldoOrig, monOrig, decimalesOriginales),
       tasa_aplicada: c.tasa_aplicada !== undefined && c.tasa_aplicada !== null ? Number(c.tasa_aplicada) : null,
       tasa_texto: tasaUsada
@@ -458,7 +490,7 @@ function adaptarResumenPatrimonioRust(
             : "Sin tasa",
       saldo_convertido: saldoConv,
       saldo_convertido_formateado: typeof c.saldo_convertido_formateado === "string"
-          ? formatearMontoDecimal(c.saldo_convertido_formateado, monedaBase, decimalesBase)
+          ? formatearDecimalPatrimonio(c.saldo_convertido_formateado, monedaBase, decimalesBase)
           : saldoConv !== null ? formatearMonto(saldoConv, monedaBase, decimalesBase) : null,
       fecha_tasa_vigente: tasaUsada?.fecha_vigencia ?? null,
       es_tasa_inversa: tasaUsada?.inversa ?? false,
@@ -477,7 +509,7 @@ function adaptarResumenPatrimonioRust(
       const decimalesOriginales =
         monedas.find((m) => m.codigo === moneda)?.decimales ?? 2;
     
-      const subtotalFormateado = formatearMontoDecimal(
+      const subtotalFormateado = formatearDecimalPatrimonio(
         s.total,
         moneda,
         decimalesOriginales
@@ -485,7 +517,7 @@ function adaptarResumenPatrimonioRust(
     
       const subtotalConvertidoFormateado =
         typeof s.subtotal_convertido_formateado === "string"
-          ? formatearMontoDecimal(
+          ? formatearDecimalPatrimonio(
               s.subtotal_convertido_formateado,
               monedaBase,
               decimalesBase
@@ -517,7 +549,7 @@ function adaptarResumenPatrimonioRust(
     total_consolidado: totalNum,
     total_consolidado_formateado:
       typeof totalRaw === "string"
-        ? formatearMontoDecimal(
+        ? formatearDecimalPatrimonio(
             totalRaw,
             monedaBase,
             decimalesBase
