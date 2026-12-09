@@ -8,6 +8,7 @@ import { obtenerContextoLibroActivo } from "./contextoLibroActivo";
 const COMANDOS_LIBRO = new Set<string>([
   "listar_monedas", "crear_moneda", "cambiar_moneda_base", "registrar_tasa",
   "eliminar_tasa", "listar_historial_tasas", "consultar_patrimonio",
+  "consultar_evolucion_patrimonio", "consultar_evolucion_mensual",
   "listar_cuentas", "crear_cuenta", "registrar_movimiento", "corregir_movimiento",
   "obtener_detalle_cuenta", "crear_categoria", "listar_categorias",
   "elegir_cuenta_grupo", "sincronizar_cambios", "reiniciar_cursor",

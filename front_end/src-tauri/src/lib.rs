@@ -106,6 +106,8 @@ pub fn run() {
             comandos::eliminar_tasa,
             comandos::listar_historial_tasas,
             comandos::consultar_patrimonio,
+            comandos::consultar_evolucion_patrimonio,
+            comandos::consultar_evolucion_mensual,
             comandos::listar_cuentas,
             comandos::crear_cuenta,
             comandos::registrar_movimiento,

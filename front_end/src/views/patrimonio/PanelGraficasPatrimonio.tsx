@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Tarjeta, Boton } from "../../components/ui";
+import { Tarjeta, Boton, BannerAviso } from "../../components/ui";
 import {
   GraficaBarrasHorizontales,
   GraficaLineaEvolucion,
@@ -43,9 +43,12 @@ export default function PanelGraficasPatrimonio({
   const [cuentaFiltroId, setCuentaFiltroId] = useState("");
   const [evolucion, setEvolucion] = useState<EvolucionPatrimonioResultado | null>(null);
   const [mostrarTabla, setMostrarTabla] = useState(false);
+  const [errorConsulta, setErrorConsulta] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelado = false;
+    setErrorConsulta(null);
+    setEvolucion(null);
     consultarEvolucionPatrimonio({
       mesInicio,
       mesFin,
@@ -59,13 +62,48 @@ export default function PanelGraficasPatrimonio({
       .then((res) => {
         if (!cancelado) setEvolucion(res);
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!cancelado) {
+          setErrorConsulta(
+            error instanceof Error ? error.message : "No se pudo consultar la evolución del patrimonio."
+          );
+        }
+      });
     return () => {
       cancelado = true;
     };
   }, [mesInicio, mesFin, cuentaFiltroId, monedaBase, cuentas, saldosIniciales, movimientosPorCuenta, tasas]);
 
   const itemsComposicion: ItemBarraHorizontal[] = useMemo(() => {
+    if (modoComposicion === "cuenta" && evolucion?.composicion_por_cuenta) {
+      return evolucion.composicion_por_cuenta.map((cuenta) => ({
+        id: cuenta.id,
+        etiqueta: cuenta.nombre,
+        subetiqueta: cuenta.moneda_original,
+        valor: cuenta.valor_base,
+        moneda: evolucion.moneda_base,
+        tasaFaltanteTexto: cuenta.tasas_faltantes.length
+          ? cuenta.tasas_faltantes
+              .map((falta) => `${falta.moneda_origen} → ${falta.moneda_destino} (${falta.fecha})`)
+              .join(", ")
+          : null,
+      }));
+    }
+
+    if (modoComposicion === "moneda" && evolucion?.composicion_por_moneda) {
+      return evolucion.composicion_por_moneda.map((moneda) => ({
+        id: moneda.moneda,
+        etiqueta: moneda.moneda,
+        valor: moneda.valor_base,
+        moneda: evolucion.moneda_base,
+        tasaFaltanteTexto: moneda.tasas_faltantes.length
+          ? moneda.tasas_faltantes
+              .map((falta) => `${falta.moneda_origen} → ${falta.moneda_destino} (${falta.fecha})`)
+              .join(", ")
+          : null,
+      }));
+    }
+
     const cuentasPat = patrimonioData.cuentas || [];
     if (modoComposicion === "cuenta") {
       return cuentasPat.map((c) => {
@@ -107,6 +145,8 @@ export default function PanelGraficasPatrimonio({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "18px", marginTop: "20px" }}>
+      {errorConsulta && <BannerAviso tipo="error" texto={errorConsulta} autoOcultarMs={0} />}
+
       {/* Gráfica 1: Composición del Patrimonio */}
       <Tarjeta style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
