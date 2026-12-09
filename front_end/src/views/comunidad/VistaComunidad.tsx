@@ -153,7 +153,10 @@ export default function VistaComunidad({
       setCategoriaGrupoId(obtenerCategoriaGrupoLocal(grupoIdActual));
     }
     listarCategoriasArbol()
-      .then((lista) => setCategoriasArbolGasto(lista.filter((c) => c.tipo === "gasto" && !c.archivada)))
+      .then((lista) => {
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
+        setCategoriasArbolGasto(lista.filter((c) => c.tipo === "gasto" && !c.archivada));
+      })
       .catch(() => {});
   }, [
     usuario?.id,
@@ -164,17 +167,23 @@ export default function VistaComunidad({
 
   const cargarDatos = useCallback(async () => {
     if (!usuario) return;
-    refrescarEstadoLocalSync(grupoActivo?.id);
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    const generacionOperacion = estadoLibro === "listo" && contextoLibro?.usuario_id === usuario.id
+      ? contextoLibro.generacion : undefined;
+    if (enTauri && generacionOperacion === undefined) return;
+    void refrescarEstadoLocalSync(grupoActivo?.id).catch(() => {});
     if (servidorOffline) return;
     try {
       const [am, gr] = await Promise.all([listarAmistades(), listarGrupos()]);
+      if (enTauri && generacionActualRef.current !== generacionOperacion) return;
       setAmistades(am);
       setListadoGrupos(gr);
       if (cacheKeySocial && typeof window !== "undefined") {
         sessionStorage.setItem(cacheKeySocial, JSON.stringify({ am, gr }));
       }
     } catch {}
-  }, [usuario, grupoActivo?.id, servidorOffline, refrescarEstadoLocalSync, cacheKeySocial]);
+  }, [usuario, grupoActivo?.id, servidorOffline, refrescarEstadoLocalSync, cacheKeySocial,
+    estadoLibro, contextoLibro?.generacion, contextoLibro?.usuario_id]);
 
   const guardarCacheDetalleGrupo = useCallback(
     (det: DetalleGrupo) => {
@@ -202,12 +211,15 @@ export default function VistaComunidad({
       if (!silencioso) setAviso(null);
       try {
         const res = await sincronizarCambios(generacionOperacion);
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
         await refrescarEstadoLocalSync(grupoActivo?.id);
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
         if (grupoActivo?.id && (res.operaciones_offline_despachadas > 0 || res.eventos_aplicados > 0)) {
           try {
             const nuevoDetalle = await obtenerDetalleGrupo(grupoActivo.id);
-      guardarCacheDetalleGrupo(nuevoDetalle);
-      setGrupoActivo(nuevoDetalle);
+            if (enTauri && generacionActualRef.current !== generacionOperacion) return;
+            guardarCacheDetalleGrupo(nuevoDetalle);
+            setGrupoActivo(nuevoDetalle);
           } catch {}
         }
         if (!silencioso) {
@@ -230,6 +242,7 @@ export default function VistaComunidad({
           });
         }
       } catch (err: any) {
+        if (enTauri && generacionActualRef.current !== generacionOperacion) return;
         const msg = err?.message || "No se pudo sincronizar con el servidor.";
         if (msg.includes("venció")) {
           setAviso({ tipo: "error", texto: "Tu sesión venció, inicia sesión de nuevo" });
@@ -241,7 +254,9 @@ export default function VistaComunidad({
           });
         }
       } finally {
-        setSincronizando(false);
+        if (!enTauri || generacionActualRef.current === generacionOperacion) {
+          setSincronizando(false);
+        }
       }
     },
     [
@@ -330,6 +345,7 @@ export default function VistaComunidad({
 
     try {
       const det = await obtenerDetalleGrupo(grupoId);
+      if (enTauri && generacionActualRef.current !== generacionOperacion) return;
       guardarCacheDetalleGrupo(det);
       setGrupoActivo(det);
       setPagadorId(usuario?.id || det.miembros[0]?.usuario_id || "");
@@ -337,6 +353,7 @@ export default function VistaComunidad({
       setValoresCustom({});
       setSubVista("detalle_grupo");
     } catch (e: any) {
+      if (enTauri && generacionActualRef.current !== generacionOperacion) return;
       if (!grupoActivo) {
         setAviso({ tipo: "error", texto: e?.message || "No se pudo abrir el grupo." });
       }
@@ -447,7 +464,7 @@ export default function VistaComunidad({
           texto: err?.message || "No se pudo guardar el gasto.",
         });
       } finally {
-        setGuardandoGasto(false);
+        if (sigueVigente()) setGuardandoGasto(false);
       }
       return;
     }
@@ -465,7 +482,9 @@ export default function VistaComunidad({
         },
         claveIdempotencia
       );
+      if (!sigueVigente()) return;
       const nuevoDetalle = await obtenerDetalleGrupo(grupoActivo.id);
+      if (!sigueVigente()) return;
       guardarCacheDetalleGrupo(nuevoDetalle);
       setGrupoActivo(nuevoDetalle);
       setConceptoGasto("");
@@ -473,6 +492,7 @@ export default function VistaComunidad({
       setValoresCustom({});
       setMostrarFormGasto(false);
       await handleSincronizar(true);
+      if (!sigueVigente()) return;
       setAviso({ tipo: "exito", texto: "Gasto registrado y sincronizado." });
     } catch (err: any) {
       const msg = err?.message || "";
@@ -509,12 +529,14 @@ export default function VistaComunidad({
           tipo: "exito",
           texto: "Sin conexión: el gasto quedó como pendiente de envío y se enviará automáticamente al reconectar.",
         });
-      } else {
+      } else if (sigueVigente()) {
         setAviso({ tipo: "error", texto: msg || "Ocurrió un error al registrar el gasto." });
       }
     } finally {
-      setGuardandoGasto(false);
-      setConfirmandoGasto(false);
+      if (sigueVigente()) {
+        setGuardandoGasto(false);
+        setConfirmandoGasto(false);
+      }
     }
   };
   return (

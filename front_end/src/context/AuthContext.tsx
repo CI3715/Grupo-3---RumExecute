@@ -9,7 +9,8 @@ import {
   cerrarSesion as cerrarSesionService,
   verificarEstadoServidor,
 } from "../services/authService";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../services/tauriInvoke";
+import { establecerContextoLibroActivo } from "../services/contextoLibroActivo";
 
 export interface UltimaExportacionSesion {
   ruta: string;
@@ -40,6 +41,14 @@ interface AuthContextValue {
 }
 
 const SESSION_KEY_ULTIMA_EXPORT = "cuentas_claras_ultima_exportacion_sesion";
+const SESSION_KEY_PERFIL_LIBRO = "cuentas_claras_perfil_libro_activo";
+function publicarPerfilLibro(contexto: ContextoLibro | undefined) {
+  establecerContextoLibroActivo(contexto ?? null);
+  if (typeof window === "undefined") return;
+  if (contexto === undefined) sessionStorage.removeItem(SESSION_KEY_PERFIL_LIBRO);
+  else sessionStorage.setItem(SESSION_KEY_PERFIL_LIBRO, contexto.usuario_id ?? "anon");
+}
+
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -67,6 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     let cancelado = false;
+    publicarPerfilLibro(undefined);
     async function verificarInicial() {
       setEstadoLibro("restaurando");
 
@@ -91,11 +101,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (cancelado) return;
 
+        publicarPerfilLibro(contexto);
         setContextoLibro(contexto);
         setEstadoLibro("listo");
       } catch (error) {
         if (cancelado) return;
 
+        publicarPerfilLibro(undefined);
         setContextoLibro(null);
         setEstadoLibro("error");
         setAvisoSesion("No se pudo preparar el libro. Comprueba la conexión e inténtalo nuevamente.");
@@ -137,6 +149,7 @@ const iniciarSesionConLibro = useCallback(async (
   const contextoAnterior = contextoLibro;
 
   // No permitir nuevas operaciones durante el cambio de perfil.
+  publicarPerfilLibro(undefined);
   setEstadoLibro("restaurando");
   setContextoLibro(null);
 
@@ -148,6 +161,7 @@ const iniciarSesionConLibro = useCallback(async (
   } catch (error) {
     // Si la autenticación falló, Rust no debería haber
     // cambiado de perfil. Recuperamos el contexto anterior.
+    publicarPerfilLibro(contextoAnterior);
     setContextoLibro(contextoAnterior);
     setEstadoLibro("listo");
     throw error;
@@ -164,6 +178,7 @@ const iniciarSesionConLibro = useCallback(async (
       );
     }
 
+    publicarPerfilLibro(contexto);
     setContextoLibro(contexto);
     setUsuario(usuarioAutenticado);
     setAvisoSesion(null);
@@ -177,6 +192,7 @@ const iniciarSesionConLibro = useCallback(async (
   } catch (error) {
     // Rust podría haber cambiado el libro, por lo que
     // NO restauramos el contexto de la sesión anterior.
+    publicarPerfilLibro(undefined);
     setContextoLibro(null);
     setEstadoLibro("error");
     setAvisoSesion(
@@ -188,6 +204,7 @@ const iniciarSesionConLibro = useCallback(async (
 
   const cerrarSesion = useCallback(async () => {
     // Impedir nuevas operaciones financieras mientras cambia el libro.
+    publicarPerfilLibro(undefined);
     setEstadoLibro("restaurando");
     setContextoLibro(null);
   
@@ -200,6 +217,7 @@ const iniciarSesionConLibro = useCallback(async (
         "obtener_contexto_libro"
       );
     
+      publicarPerfilLibro(contexto);
       setUsuario(null);
       setContextoLibro(contexto);
       setAvisoSesion(null);

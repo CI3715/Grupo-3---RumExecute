@@ -11,7 +11,11 @@ import ModalAuth from "../modals/ModalAuth";
 import ModalAcercaDe from "../modals/ModalAcercaDe";
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const { usuario, avisoSesion, setAvisoSesion, cerrarSesion } = useAuth();
+  const { usuario, avisoSesion, setAvisoSesion, cerrarSesion, estadoLibro } = useAuth();
+  const esperandoLibro =
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window &&
+    estadoLibro !== "listo";
   const {
     servidorOffline,
     sincronizandoGlobal,
@@ -72,7 +76,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           onCerrarAvisoSesion={() => setAvisoSesion(null)}
         />
 
-        {children}
+        {esperandoLibro ? (
+          <div role="status" style={{ padding: "2rem", textAlign: "center" }}>
+            {estadoLibro === "error"
+              ? "No se pudo preparar el libro activo. Reinicia la aplicación para recuperar la sesión."
+              : "Preparando el libro de esta sesión…"}
+          </div>
+        ) : children}
       </main>
 
       <footer className="app-footer">

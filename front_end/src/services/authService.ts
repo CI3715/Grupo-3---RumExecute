@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./tauriInvoke";
 export interface DatosUsuario {
   id: string;
   nombre_usuario: string;

@@ -1,8 +1,22 @@
 "use client";
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./tauriInvoke";
 
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function exigirGeneracion(generacionLibro?: number): number {
+  if (generacionLibro === undefined || !Number.isSafeInteger(generacionLibro)) {
+    throw new Error("El libro todavía no está preparado.");
+  }
+  return generacionLibro;
+}
+
+async function comprobarGeneracion(generacionLibro: number): Promise<void> {
+  const contexto = await invoke<{ generacion: number }>("obtener_contexto_libro");
+  if (contexto.generacion !== generacionLibro) {
+    throw new Error("La sesión cambió durante la operación.");
+  }
+}
 
 export interface EventoRechazadoImportacion {
   id_evento?: string;
@@ -107,6 +121,22 @@ interface EstadoSincronizacionPersonalTauri {
 const STORAGE_KEY_LIBRO = "cuentas_claras_libro_local_v1";
 const STORAGE_KEY_SYNC_CFG = "cuentas_claras_e8_sync_config_v1";
 const STORAGE_KEY_DESTINOS = "cuentas_claras_e8_destinos_v2";
+
+function sufijoPerfil(): string {
+  if (typeof window === "undefined") return "anon";
+  try {
+    if ("__TAURI_INTERNALS__" in window) {
+      return sessionStorage.getItem("cuentas_claras_perfil_libro_activo") || "transicion";
+    }
+    const raw = localStorage.getItem("cuentas_claras_session_user");
+    const id = raw ? JSON.parse(raw)?.id : undefined;
+    return id ? String(id) : "anon";
+  } catch {
+    return "anon";
+  }
+}
+const claveDestinos = () => `${STORAGE_KEY_DESTINOS}_${sufijoPerfil()}`;
+const claveConfigSync = () => `${STORAGE_KEY_SYNC_CFG}_${sufijoPerfil()}`;
 const STORAGE_KEY_DISPOSITIVO = "cuentas_claras_e8_dispositivo_id";
 
 function obtenerDispositivoIdLocal(): string {
@@ -141,7 +171,7 @@ export function esUrlGitSsh(url: string): boolean {
 function leerDestinosLocales(): DestinoSyncItem[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_DESTINOS);
+    const raw = localStorage.getItem(claveDestinos());
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -152,11 +182,12 @@ function leerDestinosLocales(): DestinoSyncItem[] {
 
 function guardarDestinosLocales(lista: DestinoSyncItem[]): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(STORAGE_KEY_DESTINOS, JSON.stringify(lista));
+  localStorage.setItem(claveDestinos(), JSON.stringify(lista));
 }
 
 export async function exportarCopiaSeguridad(
-  entrada: EntradaExportarCopia
+  entrada: EntradaExportarCopia,
+  generacionLibro?: number
 ): Promise<{
   exito: boolean;
   ruta_o_nombre: string;
@@ -177,6 +208,7 @@ export async function exportarCopiaSeguridad(
   }
 
   if (enTauri()) {
+    const generacion = exigirGeneracion(generacionLibro);
     const ruta = (entrada.ruta_destino || "").trim();
     if (!ruta) {
       throw new Error("Indica la ruta donde deseas guardar la copia de seguridad.");
@@ -184,6 +216,7 @@ export async function exportarCopiaSeguridad(
     try {
       const res = await invoke<ResultadoExportacionTauri>("exportar_copia_seguridad", {
         ruta,
+        generacionLibro: generacion,
         frasePaso: entrada.cifrado ? entrada.frase_paso : null,
         confirmacionFrasePaso: entrada.cifrado
           ? (entrada.confirmacion_frase_paso ?? entrada.frase_paso)
@@ -270,9 +303,11 @@ export async function exportarCopiaSeguridad(
 }
 
 export async function importarCopiaSeguridad(
-  entrada: EntradaImportarCopia
+  entrada: EntradaImportarCopia,
+  generacionLibro?: number
 ): Promise<ResumenImportacion> {
   if (enTauri()) {
+    const generacion = exigirGeneracion(generacionLibro);
     const ruta = (entrada.ruta_origen || "").trim();
     if (!ruta) {
       throw new Error("Indica la ruta del archivo de copia de seguridad.");
@@ -280,6 +315,7 @@ export async function importarCopiaSeguridad(
     try {
       const res = await invoke<ResultadoImportacionTauri>("importar_copia_seguridad", {
         ruta,
+        generacionLibro: generacion,
         frasePaso: entrada.frase_paso?.trim() ? entrada.frase_paso : null,
       });
       return {
@@ -418,12 +454,14 @@ export async function importarCopiaSeguridad(
 // Múltiples Destinos de Sincronización (Carpetas compartidas y Git SSH/HTTPS)
 // =========================================================================
 
-export async function listarDestinosSync(): Promise<DestinoSyncItem[]> {
+export async function listarDestinosSync(generacionLibro?: number): Promise<DestinoSyncItem[]> {
   const locales = leerDestinosLocales();
   if (enTauri()) {
+    const generacion = exigirGeneracion(generacionLibro);
     try {
       const estado = await invoke<EstadoSincronizacionPersonalTauri>(
-        "obtener_configuracion_sincronizacion"
+        "obtener_configuracion_sincronizacion",
+        { generacionLibro: generacion }
       );
       if (estado.destino) {
         const yaEsta = locales.some(
@@ -447,17 +485,20 @@ export async function listarDestinosSync(): Promise<DestinoSyncItem[]> {
             fecha_ultima_sincronizacion: estado.fecha_ultima_sincronizacion,
           };
           const actualizada = [nuevo, ...locales];
+          await comprobarGeneracion(generacion);
           guardarDestinosLocales(actualizada);
           return actualizada;
         }
       }
-    } catch {}
+    } catch (error) {
+      throw normalizarErrorE8(error, "No se pudo consultar los destinos del libro activo.");
+    }
   }
   return locales;
 }
 
-export async function obtenerConfiguracionSync(): Promise<ConfiguracionSyncDispositivos | null> {
-  const destinos = await listarDestinosSync();
+export async function obtenerConfiguracionSync(generacionLibro?: number): Promise<ConfiguracionSyncDispositivos | null> {
+  const destinos = await listarDestinosSync(generacionLibro);
   if (destinos.length > 0) {
     const primero = destinos[0];
     return {
@@ -470,7 +511,7 @@ export async function obtenerConfiguracionSync(): Promise<ConfiguracionSyncDispo
   }
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SYNC_CFG);
+    const raw = localStorage.getItem(claveConfigSync());
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -478,7 +519,8 @@ export async function obtenerConfiguracionSync(): Promise<ConfiguracionSyncDispo
 }
 
 export async function agregarOGuardarDestinoSync(
-  entrada: EntradaConfigurarSync
+  entrada: EntradaConfigurarSync,
+  generacionLibro?: number
 ): Promise<DestinoSyncItem> {
   const rutaLimpia = entrada.ruta_o_url.trim();
   if (!rutaLimpia) {
@@ -502,12 +544,15 @@ export async function agregarOGuardarDestinoSync(
   }
 
   if (enTauri()) {
+    const generacion = exigirGeneracion(generacionLibro);
     try {
       await invoke("configurar_destino_sincronizacion", {
+        generacionLibro: generacion,
         tipo: entrada.tipo,
         ubicacion: rutaLimpia,
       });
       await invoke("guardar_frase_paso_sincronizacion", {
+        generacionLibro: generacion,
         frasePaso: entrada.frase_paso,
       });
       if (
@@ -517,10 +562,12 @@ export async function agregarOGuardarDestinoSync(
         entrada.token_o_clave_git?.trim()
       ) {
         await invoke("actualizar_credenciales_git", {
+          generacionLibro: generacion,
           usuario: entrada.usuario_git.trim(),
           token: entrada.token_o_clave_git.trim(),
         });
       }
+      await comprobarGeneracion(generacion);
     } catch (e) {
       throw normalizarErrorE8(e, "No se pudo guardar la configuración del destino.");
     }
@@ -551,7 +598,7 @@ export async function agregarOGuardarDestinoSync(
 
   if (typeof window !== "undefined") {
     localStorage.setItem(
-      STORAGE_KEY_SYNC_CFG,
+      claveConfigSync(),
       JSON.stringify({
         configurado: true,
         tipo: nuevoItem.tipo,
@@ -565,36 +612,30 @@ export async function agregarOGuardarDestinoSync(
   return nuevoItem;
 }
 
-export async function eliminarDestinoSync(destinoId: string): Promise<DestinoSyncItem[]> {
+export async function eliminarDestinoSync(destinoId: string, generacionLibro?: number): Promise<DestinoSyncItem[]> {
   const nuevaLista = leerDestinosLocales().filter((d) => d.id !== destinoId);
-  guardarDestinosLocales(nuevaLista);
-
   if (enTauri()) {
-    try {
-      if (nuevaLista.length > 0) {
-        await invoke("configurar_destino_sincronizacion", {
-          tipo: nuevaLista[0].tipo,
-          ubicacion: nuevaLista[0].ruta_o_url,
-        });
-      } else {
-        await invoke("configurar_destino_sincronizacion", {
-          tipo: null,
-          ubicacion: null,
-        });
-      }
-    } catch {}
+    const generacion = exigirGeneracion(generacionLibro);
+    const proximo = nuevaLista[0];
+    await invoke("configurar_destino_sincronizacion", {
+      generacionLibro: generacion,
+      tipo: proximo?.tipo ?? null,
+      ubicacion: proximo?.ruta_o_url ?? null,
+    });
+    await comprobarGeneracion(generacion);
   }
-
+  guardarDestinosLocales(nuevaLista);
   if (nuevaLista.length === 0 && typeof window !== "undefined") {
-    localStorage.removeItem(STORAGE_KEY_SYNC_CFG);
+    localStorage.removeItem(claveConfigSync());
   }
   return nuevaLista;
 }
 
 export async function guardarConfiguracionSync(
-  entrada: EntradaConfigurarSync
+  entrada: EntradaConfigurarSync,
+  generacionLibro?: number
 ): Promise<ConfiguracionSyncDispositivos> {
-  const item = await agregarOGuardarDestinoSync(entrada);
+  const item = await agregarOGuardarDestinoSync(entrada, generacionLibro);
   return {
     configurado: true,
     tipo: item.tipo,
@@ -605,14 +646,17 @@ export async function guardarConfiguracionSync(
 }
 
 export async function actualizarCredencialesGit(
-  entrada: EntradaActualizarCredencialesGit
+  entrada: EntradaActualizarCredencialesGit,
+  generacionLibro?: number
 ): Promise<void> {
   if (!entrada.usuario_git.trim() || !entrada.token_o_clave_git.trim()) {
     throw new Error("Ingresa el usuario y el token o contraseña de Git.");
   }
   if (enTauri()) {
+    const generacion = exigirGeneracion(generacionLibro);
     try {
       await invoke("actualizar_credenciales_git", {
+        generacionLibro: generacion,
         usuario: entrada.usuario_git.trim(),
         token: entrada.token_o_clave_git.trim(),
       });
@@ -624,24 +668,29 @@ export async function actualizarCredencialesGit(
   const actual = await obtenerConfiguracionSync();
   if (actual && typeof window !== "undefined") {
     localStorage.setItem(
-      STORAGE_KEY_SYNC_CFG,
+      claveConfigSync(),
       JSON.stringify({ ...actual, usuario_git: entrada.usuario_git.trim() })
     );
   }
 }
 
 export async function sincronizarDestinoEspecifico(
-  destino: DestinoSyncItem
+  destino: DestinoSyncItem,
+  generacionLibro?: number
 ): Promise<InformeSincronizacionDispositivos> {
   if (enTauri()) {
+    const generacion = exigirGeneracion(generacionLibro);
     try {
       await invoke("configurar_destino_sincronizacion", {
+        generacionLibro: generacion,
         tipo: destino.tipo,
         ubicacion: destino.ruta_o_url,
       });
       const informe = await invoke<InformeSincronizacionDispositivos>(
-        "sincronizar_libro_personal"
+        "sincronizar_libro_personal",
+        { generacionLibro: generacion }
       );
+      await comprobarGeneracion(generacion);
       const lista = leerDestinosLocales().map((d) =>
         d.id === destino.id
           ? { ...d, fecha_ultima_sincronizacion: informe.fecha_ultima_sincronizacion }
@@ -670,15 +719,15 @@ export async function sincronizarDestinoEspecifico(
   };
 }
 
-export async function sincronizarDispositivosAhora(): Promise<InformeSincronizacionDispositivos> {
-  const destinos = await listarDestinosSync();
+export async function sincronizarDispositivosAhora(generacionLibro?: number): Promise<InformeSincronizacionDispositivos> {
+  const destinos = await listarDestinosSync(generacionLibro);
   if (destinos.length === 0) {
     throw new Error("Configura primero al menos un repositorio Git o una carpeta compartida.");
   }
   if (destinos.length === 1) {
-    return sincronizarDestinoEspecifico(destinos[0]);
+    return sincronizarDestinoEspecifico(destinos[0], generacionLibro);
   }
-  const res = await sincronizarTodosLosDestinos();
+  const res = await sincronizarTodosLosDestinos(generacionLibro);
   if (res.destinos_exitosos === 0 && res.destinos_fallidos.length > 0) {
     throw new Error(res.destinos_fallidos[0].motivo);
   }
@@ -690,8 +739,8 @@ export async function sincronizarDispositivosAhora(): Promise<InformeSincronizac
   };
 }
 
-export async function sincronizarTodosLosDestinos(): Promise<ResultadoSyncGlobalDestinos> {
-  const destinos = await listarDestinosSync();
+export async function sincronizarTodosLosDestinos(generacionLibro?: number): Promise<ResultadoSyncGlobalDestinos> {
+  const destinos = await listarDestinosSync(generacionLibro);
   let exitosos = 0;
   let totalEnviados = 0;
   let totalRecibidos = 0;
@@ -700,8 +749,9 @@ export async function sincronizarTodosLosDestinos(): Promise<ResultadoSyncGlobal
   let ultimaFecha = new Date().toISOString();
 
   for (const dst of destinos) {
+    if (enTauri()) await comprobarGeneracion(exigirGeneracion(generacionLibro));
     try {
-      const inf = await sincronizarDestinoEspecifico(dst);
+      const inf = await sincronizarDestinoEspecifico(dst, generacionLibro);
       exitosos++;
       totalEnviados += inf.enviados;
       totalRecibidos += inf.recibidos;

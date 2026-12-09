@@ -1,6 +1,6 @@
 "use client";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../services/tauriInvoke";
 import { CuentaItem } from "../views/cuentas/ListaCuentas";
 import { SubtotalMoneda } from "../views/cuentas/SubtotalesGrid";
 import { EntradaCuentaForm, ErrorValidacion } from "../components/modals/ModalNuevaCuenta";

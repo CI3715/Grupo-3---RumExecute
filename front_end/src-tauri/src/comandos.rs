@@ -820,7 +820,15 @@ pub async fn cerrar_sesion(
 }
 
 #[tauri::command]
-pub fn obtener_token_sesion() -> Result<Option<String>, String> {
+pub fn obtener_token_sesion(
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
+) -> Result<Option<String>, String> {
+    let estado = repositorio
+        .lock()
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+    estado.verificar_generacion(generacion_libro)?;
+    estado.repositorio()?;
     crate::infraestructura::cliente_auth::obtener_token_keyring()
 }
 

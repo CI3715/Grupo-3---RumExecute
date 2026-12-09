@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./tauriInvoke";
 import { formatearMontoConSigno } from "../utils/formato";
 
 const BACKEND_URL = "http://127.0.0.1:8000";
@@ -11,6 +11,11 @@ const STORAGE_KEY_LIBRO_LOCAL = "cuentas_claras_libro_local_v1";
 function obtenerSufijoUsuarioSync(): string {
   if (typeof window === "undefined") return "anon";
   try {
+    // Tauri mantiene el token en Keyring y NO guarda session_user en localStorage.
+    // El perfil viene de obtener_contexto_libro, confirmado en AuthContext.
+    if ("__TAURI_INTERNALS__" in window) {
+      return sessionStorage.getItem("cuentas_claras_perfil_libro_activo") || "transicion";
+    }
     const raw = localStorage.getItem("cuentas_claras_session_user");
     if (raw) {
       const u = JSON.parse(raw);
@@ -638,8 +643,18 @@ export async function sincronizarCambios(
     throw new Error("El libro todavía no está preparado.");
   }
 
+  // Capturar la identidad al inicio de la operación: las claves locales no deben
+  // recalcularse con la identidad de una sesión posterior.
+  const usuarioOperacion = obtenerSufijoUsuarioSync();
+  const verificarUsuarioOperacion = () => {
+    if (enTauri() && obtenerSufijoUsuarioSync() !== usuarioOperacion) {
+      throw new Error("La sesión cambió durante la sincronización.");
+    }
+  };
+
   // 1. Si hay operaciones en la cola offline, enviarlas primero en orden (Sección 2.5)
   const despacho = await despacharColaOffline(generacionLibro);
+  verificarUsuarioOperacion();
 
   if (enTauri()) {
     try {
@@ -661,12 +676,14 @@ export async function sincronizarCambios(
           generacionLibro,
         });
 
+        verificarUsuarioOperacion();
         totalAplicados += res.eventos_aplicados;
         totalPendientes = res.partes_pendientes;
         cursorFinal = res.nuevo_cursor;
         quedanMas = res.quedan_mas;
       }
 
+      verificarUsuarioOperacion();
       const ahora = new Date().toISOString();
       guardarCursorLocal(cursorFinal);
       guardarUltimaSincronizacion(ahora);
@@ -808,12 +825,18 @@ export async function sincronizarCambios(
   };
 }
 
-export async function reiniciarCursorSincronizacion(): Promise<void> {
+export async function reiniciarCursorSincronizacion(
+  generacionLibro?: number
+): Promise<void> {
+  const usuarioOperacion = obtenerSufijoUsuarioSync();
   if (enTauri()) {
-    try {
-      await invoke("reiniciar_cursor");
-    } catch {
-      // Fallback
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+    // Nunca convertir un fallo de SQLite en una escritura local alternativa.
+    await invoke("reiniciar_cursor", { generacionLibro });
+    if (obtenerSufijoUsuarioSync() !== usuarioOperacion) {
+      throw new Error("La sesión cambió durante la operación.");
     }
   }
   guardarCursorLocal(0);
