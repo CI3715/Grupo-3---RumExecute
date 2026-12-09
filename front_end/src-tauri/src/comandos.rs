@@ -298,11 +298,18 @@ pub fn consultar_patrimonio(
 #[tauri::command]
 pub fn consultar_evolucion_patrimonio(
     entrada: EntradaEvolucionPatrimonio,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<InformeEvolucionPatrimonioDto, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
+    let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     ejecutar_consultar_evolucion_patrimonio(&*repositorio, &RelojSistema, entrada).map_err(
         |error| match error {
@@ -315,11 +322,18 @@ pub fn consultar_evolucion_patrimonio(
 #[tauri::command]
 pub fn consultar_evolucion_mensual(
     entrada: EntradaEvolucionMensual,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<InformeEvolucionMensualDto, ErrorComando> {
     let repositorio = repositorio.lock().map_err(|error| {
         ErrorComando::Tecnico(format!("No se pudo acceder al libro local: {error}"))
     })?;
+
+    repositorio
+        .verificar_generacion(generacion_libro)
+        .map_err(ErrorComando::Tecnico)?;
+
+    let repositorio = repositorio.repositorio().map_err(ErrorComando::Tecnico)?;
 
     ejecutar_consultar_evolucion_mensual(&*repositorio, &RelojSistema, entrada).map_err(
         |error| match error {
