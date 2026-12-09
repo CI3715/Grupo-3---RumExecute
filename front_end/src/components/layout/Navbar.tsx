@@ -53,13 +53,24 @@ export default function Navbar({
     <header
       className="app-navbar"
       style={{
-        gap: "10px 14px",
-        flexWrap: "wrap",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "stretch",
+        gap: "10px",
         height: "auto",
-        minHeight: "68px",
         padding: "10px 24px",
       }}
     >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "12px",
+          flexWrap: "wrap",
+          width: "100%",
+        }}
+      >
       <Link
         href="/"
         className="brand-container"
@@ -117,48 +128,8 @@ export default function Navbar({
         </div>
       </Link>
 
-      {/* Rutas principales de navegación (Next.js App Router) */}
-      <nav
-        aria-label="Navegación principal"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: "2px",
-          backgroundColor: "var(--surface-hover)",
-          padding: "3px",
-          borderRadius: "10px",
-          border: "1px solid var(--border-subtle)",
-        }}
-      >
-        {RUTAS_NAV.map((item) => {
-          const activa = estaActiva(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={item.href === "/" ? () => onNavigateHome?.() : undefined}
-              style={{
-                padding: "6px 11px",
-                borderRadius: "8px",
-                fontSize: "12.5px",
-                whiteSpace: "nowrap",
-                textDecoration: "none",
-                fontWeight: activa ? 700 : 500,
-                backgroundColor: activa ? "#FFFFFF" : "transparent",
-                color: activa ? "var(--text-primary)" : "var(--text-secondary)",
-                boxShadow: activa ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-                transition: "all 0.15s ease",
-              }}
-            >
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
-
       {/* Acciones globales: Sincronizar, Acerca de y Sesión */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, flexWrap: "wrap", marginLeft: "auto" }}>
         {onSincronizacionGlobal && (
           <button
             type="button"
@@ -266,6 +237,48 @@ export default function Navbar({
           </div>
         )}
       </div>
+      </div>
+
+      {/* Barra fija de módulos (no se desplaza al cambiar sesión o estado de red) */}
+      <nav
+        aria-label="Navegación principal"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "4px",
+          overflowX: "auto",
+          backgroundColor: "var(--surface-hover)",
+          padding: "4px",
+          borderRadius: "10px",
+          border: "1px solid var(--border-subtle)",
+          width: "100%",
+        }}
+      >
+        {RUTAS_NAV.map((item) => {
+          const activa = estaActiva(item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={item.href === "/" ? () => onNavigateHome?.() : undefined}
+              style={{
+                padding: "6px 12px",
+                borderRadius: "8px",
+                fontSize: "12.5px",
+                whiteSpace: "nowrap",
+                textDecoration: "none",
+                fontWeight: 600,
+                backgroundColor: activa ? "#FFFFFF" : "transparent",
+                color: activa ? "var(--emerald-primary)" : "var(--text-secondary)",
+                boxShadow: activa ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                transition: "background-color 0.15s ease, color 0.15s ease",
+              }}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
     </header>
   );
 }
