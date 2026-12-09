@@ -1,5 +1,6 @@
 import { invoke } from "./tauriInvoke";
 import { obtenerContextoLibroActivo } from "./contextoLibroActivo";
+import { obtenerUrlBaseApi } from "./configApi";
 
 export interface UsuarioPublico {
   nombre_usuario: string;
@@ -70,7 +71,7 @@ export interface EntradaRegistrarGastoGrupo {
   participantes: string[];
   valores?: Record<string, number>;
 }
-const BACKEND_URL = process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com";
+const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 async function headersAuth(): Promise<Record<string, string>> {
   const esTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

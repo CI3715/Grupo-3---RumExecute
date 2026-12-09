@@ -1,7 +1,8 @@
 import { invoke } from "./tauriInvoke";
 import { formatearMontoConSigno } from "../utils/formato";
+import { obtenerUrlBaseApi } from "./configApi";
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com";
+const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 const STORAGE_KEY_LIBRO_LOCAL = "cuentas_claras_libro_local_v1";
 

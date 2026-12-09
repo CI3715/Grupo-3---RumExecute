@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { invoke } from "../../services/tauriInvoke";
+import { obtenerUrlBaseApi } from "../../services/configApi";
 
 interface PingResult {
   estado: string;
@@ -36,7 +37,7 @@ export default function ModalDiagnostico({ isOpen, onClose }: ModalDiagnosticoPr
         resultado = await invoke<PingResult>("ping_servidor");
       } else {
         const tInicio = performance.now();
-        const apiBase = process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com";
+        const apiBase = obtenerUrlBaseApi();
         const res = await fetch(`${apiBase}/ping`);
         const tFin = performance.now();
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -69,7 +70,7 @@ export default function ModalDiagnostico({ isOpen, onClose }: ModalDiagnosticoPr
         <div className="modal-header">
           <div>
             <h3 className="modal-title">Diagnóstico de Red</h3>
-            <p className="modal-subtitle">Verificador de enlace local con el servidor</p>
+            <p className="modal-subtitle">Verificador de enlace con el servidor</p>
           </div>
           <button onClick={onClose} className="btn-close">✕</button>
         </div>
@@ -109,8 +110,8 @@ export default function ModalDiagnostico({ isOpen, onClose }: ModalDiagnosticoPr
 
           {error && (
             <div className="alert-box">
-              <strong>No se pudo conectar:</strong> {error}. Asegúrate de tener el servidor encendido en{" "}
-              <code>{process.env.NEXT_PUBLIC_CUENTAS_CLARAS_API_URL || "https://grupo-3-rumexecute.onrender.com"}</code>.
+              <strong>No se pudo conectar:</strong> {error}. Verifica tu conexión o el estado del servidor en{" "}
+              <code>{obtenerUrlBaseApi()}</code>.
             </div>
           )}
         </div>
