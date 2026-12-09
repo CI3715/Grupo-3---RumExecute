@@ -119,7 +119,7 @@ fn reconstruir_cuentas(
                 datos,
                 momento_registro,
                 ..
-            } if momento_registro.date_naive() <= fecha_consulta => {
+            } if momento_registro.with_timezone(&chrono::Local).date_naive() <= fecha_consulta => {
                 cuentas.push(CuentaProyectada {
                     cuenta: Cuenta {
                         id: datos.id_cuenta.clone(),
@@ -296,6 +296,10 @@ pub fn calcular_patrimonio(
                 moneda_original: cuenta.moneda.clone(),
                 tasa_aplicada: Some("1".to_string()),
                 saldo_convertido: Some(cuenta.saldo.to_string()),
+                saldo_convertido_formateado: Some(formatear_decimal(
+                    cuenta.saldo.round_dp(moneda_base.decimales),
+                    moneda_base.decimales,
+                ))
             });
             continue;
         }
@@ -352,6 +356,10 @@ pub fn calcular_patrimonio(
                 moneda_original: cuenta.moneda.clone(),
                 tasa_aplicada: Some(factor.normalize().to_string()),
                 saldo_convertido: Some(convertido.to_string()),
+                saldo_convertido_formateado: Some(formatear_decimal(
+                    convertido.round_dp(moneda_base.decimales),
+                    moneda_base.decimales,
+                ))
             });
         } else {
             if cuenta.saldo != Decimal::ZERO && tasa_faltante.is_none() {
@@ -378,17 +386,63 @@ pub fn calcular_patrimonio(
                 } else {
                     None
                 },
+                saldo_convertido_formateado: if cuenta.saldo == Decimal::ZERO {
+                    Some(formatear_decimal(
+                        Decimal::ZERO,
+                        moneda_base.decimales,
+                    ))
+                } else {
+                    None
+                },
             });
         }
     }
 
     let subtotales = subtotales
         .into_iter()
-        .map(|(moneda, total)| SubtotalPatrimonioDto {
-            moneda,
-            total: total.to_string(),
+        .map(|(moneda, total)| {
+            let mut convertido = Some(Decimal::ZERO);
+        
+            for cuenta in cuentas_dto
+                .iter()
+                .filter(|c| c.moneda_original == moneda)
+            {
+                let Some(valor) = &cuenta.saldo_convertido else {
+                    convertido = None;
+                    break;
+                };
+            
+                let monto = Decimal::from_str_exact(valor).map_err(|_| {
+                    error_validacion(
+                        "saldo_convertido",
+                        "No se pudo interpretar el saldo convertido.",
+                    )
+                })?;
+            
+                let acumulado = convertido.unwrap();
+            
+                convertido = Some(
+                    acumulado.checked_add(monto).ok_or_else(|| {
+                        error_validacion(
+                            "subtotal_convertido",
+                            "El subtotal excede la precisión decimal permitida.",
+                        )
+                    })?,
+                );
+            }
+        
+            Ok(SubtotalPatrimonioDto {
+                moneda,
+                total: total.to_string(),
+                subtotal_convertido_formateado: convertido.map(|valor| {
+                    formatear_decimal(
+                        valor.round_dp(moneda_base.decimales),
+                        moneda_base.decimales,
+                    )
+                }),
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, ErrorValidacionDto>>()?;
 
     let total_consolidado = if tasa_faltante.is_none() {
         Some(formatear_decimal(
@@ -402,6 +456,7 @@ pub fn calcular_patrimonio(
     Ok(PatrimonioDto {
         fecha_consulta: fecha_consulta.to_string(),
         moneda_base: moneda_base.codigo.clone(),
+        decimales_base: moneda_base.decimales,
         cuentas: cuentas_dto,
         subtotales,
         tasas_usadas,

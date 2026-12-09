@@ -362,7 +362,10 @@ fn validar_movimiento_registrado(
         }
         let validada = validar_categoria_para_tipo_en(&categoria.id, tipo_categoria, categorias)
             .map_err(|_| ErrorFormatoLibro::ArchivoMalformado)?;
-        if &validada != categoria {
+        // La identidad de la categoría se determina por su ID y tipo.
+        // Sus demás atributos pueden variar entre la representación
+        // histórica del movimiento y el catálogo reconstruido.
+        if validada.id != categoria.id || validada.tipo != categoria.tipo {
             return Err(ErrorFormatoLibro::ArchivoMalformado);
         }
     }

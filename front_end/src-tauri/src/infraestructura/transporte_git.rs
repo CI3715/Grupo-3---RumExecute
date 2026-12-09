@@ -138,12 +138,49 @@ impl TransporteGit {
             return Err(ErrorTransporteSincronizacion::DestinoNoDisponible);
         }
 
-        let referencia = format!("origin/{rama}");
-        let salida = self.ejecutar_git(
+        // El primer clone de un repositorio remoto vacío crea una rama local
+        // aún sin commits: origin/<rama> todavía no existe.
+        let referencia = format!("refs/remotes/origin/{rama}");
+        let comprobacion = self.ejecutar_git(
             &self.checkout,
-            &["reset".to_string(), "--hard".to_string(), referencia],
+            &[
+                "show-ref".to_string(),
+                "--verify".to_string(),
+                "--quiet".to_string(),
+                referencia,
+            ],
         )?;
-        self.validar_salida(salida, false)?;
+        match comprobacion.status.code() {
+            Some(0) => {
+                let salida = self.ejecutar_git(
+                    &self.checkout,
+                    &[
+                        "reset".to_string(),
+                        "--hard".to_string(),
+                        format!("origin/{rama}"),
+                    ],
+                )?;
+                self.validar_salida(salida, false)?;
+            }
+            Some(1) => {
+                // Solo permitir una rama remota ausente si realmente no existe
+                // NINGUNA rama en origin: no queremos publicar en la rama equivocada.
+                let salida = self.ejecutar_git(
+                    &self.checkout,
+                    &[
+                        "ls-remote".to_string(),
+                        "--heads".to_string(),
+                        "origin".to_string(),
+                    ],
+                )?;
+                let sin_ramas_remotas = salida.stdout.is_empty();
+                self.validar_salida(salida, false)?;
+                if !sin_ramas_remotas {
+                    return Err(ErrorTransporteSincronizacion::DestinoNoDisponible);
+                }
+            }
+            _ => return Err(ErrorTransporteSincronizacion::OperacionFallida),
+        }
         let salida =
             self.ejecutar_git(&self.checkout, &["clean".to_string(), "-fd".to_string()])?;
         self.validar_salida(salida, false)?;
@@ -447,22 +484,9 @@ impl TransporteSincronizacion for TransporteGit {
         if !self.es_repositorio() {
             return Ok(());
         }
-        let salida =
-            self.ejecutar_git(&self.checkout, &["fetch".to_string(), "origin".to_string()])?;
-        self.validar_salida(salida, false)?;
-        let rama = self.actualizar_rama_local()?;
-        let salida = self.ejecutar_git(
-            &self.checkout,
-            &[
-                "reset".to_string(),
-                "--hard".to_string(),
-                format!("origin/{rama}"),
-            ],
-        )?;
-        self.validar_salida(salida, false)?;
-        let salida =
-            self.ejecutar_git(&self.checkout, &["clean".to_string(), "-fd".to_string()])?;
-        self.validar_salida(salida, false)
+        // La misma lógica sirve para deshacer una publicación pendiente incluso
+        // cuando el remoto aún no tiene su primer commit.
+        self.actualizar_checkout().map(|_| ())
     }
 }
 

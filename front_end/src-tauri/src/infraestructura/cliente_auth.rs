@@ -115,9 +115,6 @@ pub async fn peticion_login(entrada: EntradaLogin) -> Result<RespuestaSesion, St
             .await
             .map_err(|e| format!("Error deserializando respuesta de sesión: {e}"))?;
         
-        // Guardar token en el almacén seguro del SO
-        let _ = guardar_token_keyring(&sesion.access_token);
-        
         Ok(sesion)
     } else {
         let error_body = resp.text().await.unwrap_or_default();

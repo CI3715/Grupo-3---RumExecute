@@ -2,9 +2,9 @@
 import React, { useState, useEffect } from "react";
 import {
   DatosUsuario,
-  iniciarSesion,
   registrarUsuario,
 } from "../../services/authService";
+import { useAuth } from "../../context/AuthContext";
 interface ModalAuthProps {
   isOpen: boolean;
   modoInicial?: "login" | "registro";
@@ -17,6 +17,7 @@ export default function ModalAuth({
   onClose,
   onLoginExitoso,
 }: ModalAuthProps) {
+  const { iniciarSesionConLibro } = useAuth();
   const [modo, setModo] = useState<"login" | "registro">(modoInicial);
   const [correo, setCorreo] = useState("");
   const [contrasena, setContrasena] = useState("");
@@ -59,13 +60,13 @@ export default function ModalAuth({
     setMensajeExito(null);
     try {
       if (modo === "login") {
-        const sesion = await iniciarSesion({
+        const usuario = await iniciarSesionConLibro({
           correo: correo.trim().toLowerCase(),
           contrasena,
         });
         setCorreo("");
         setContrasena("");
-        onLoginExitoso(sesion.usuario);
+        onLoginExitoso(usuario);
         onClose();
       } else {
         await registrarUsuario({
