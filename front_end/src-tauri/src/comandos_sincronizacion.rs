@@ -165,7 +165,7 @@ pub fn configurar_destino_sincronizacion(
                 "git" => {
                     if !remoto_git_valido(&ubicacion) {
                         return Err(
-                            "Usa una URL Git HTTPS válida sin usuario ni token en la URL."
+                            "Usa una dirección Git SSH de GitHub válida o una URL HTTPS sin credenciales."
                                 .to_string(),
                         );
                     }
@@ -325,20 +325,48 @@ fn remoto_git_valido(remoto: &str) -> bool {
     if remoto.trim() != remoto || remoto.chars().any(char::is_control) {
         return false;
     }
-    if !(remoto.starts_with("https://") || remoto.starts_with("file://")) {
+
+    // Acepta URLs SSH de Git con formato usuario@host:ruta
+    if let Some((usuario_host, ruta)) = remoto.split_once(':') {
+        if let Some((usuario, host)) = usuario_host.split_once('@') {
+            let identificador_valido = |s: &str| {
+                !s.is_empty() && s.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                })
+            };
+
+            return identificador_valido(usuario)
+                && identificador_valido(host)
+                && !ruta.is_empty()
+                && !ruta.starts_with('-')
+                && ruta.split('/').all(|parte| {
+                    !parte.is_empty()
+                        && parte != "."
+                        && parte != ".."
+                        && !parte.starts_with('-')
+                        && parte.bytes().all(|b| {
+                            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                        })
+                });
+        }
+    }
+
+    // Repositorios locales utilizados como remotos.
+    if remoto.starts_with("file://") {
+        return remoto.len() > "file://".len();
+    }
+
+    // Repositorios HTTPS sin credenciales incrustadas.
+    if !remoto.starts_with("https://") {
         return false;
     }
-    if remoto.starts_with("file://") {
-        return !remoto[7..].is_empty();
-    }
+
     let autoridad = remoto
         .split_once("://")
         .map(|(_, resto)| resto.split('/').next().unwrap_or_default())
         .unwrap_or_default();
-    !autoridad.is_empty()
-        && !autoridad.contains('@')
-        && !remoto.contains('?')
-        && !remoto.contains('#')
+
+    !autoridad.is_empty() && !autoridad.contains('@') && !remoto.contains('?') && !remoto.contains('#')
 }
 
 fn escribir_archivo_atomico(ruta: &Path, contenido: &[u8]) -> Result<(), String> {
