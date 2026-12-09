@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { downloadDir, join } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useAuth } from "../../context/AuthContext";
@@ -34,7 +34,20 @@ const cardStyle: React.CSSProperties = {
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps) {
-  const { ultimaExportacion, registrarUltimaExportacion } = useAuth();
+  const { ultimaExportacion, registrarUltimaExportacion, contextoLibro, estadoLibro } = useAuth();
+
+  const generacionActualRef = useRef<number | undefined>(undefined);
+  generacionActualRef.current = estadoLibro === "listo" ? contextoLibro?.generacion : undefined;
+
+  const capturarGeneracion = (): number | undefined => {
+    if (!enTauri()) return undefined;
+    const generacion = generacionActualRef.current;
+    if (generacion === undefined) throw new Error("El libro todavía no está preparado.");
+    return generacion;
+  };
+  const sigueVigente = (generacion: number | undefined) =>
+    !enTauri() || generacionActualRef.current === generacion;
+
 
   const [subTab, setSubTab] = useState<"copias" | "dispositivos">("copias");
   const [aviso, setAviso] = useState<{ tipo: "exito" | "error"; texto: string } | null>(null);
@@ -85,12 +98,19 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
   const [informeSync, setInformeSync] = useState<InformeSincronizacionDispositivos | null>(null);
 
   const cargarDestinos = useCallback(async () => {
-    const lista = await listarDestinosSync();
-    setDestinos(lista);
-    if (lista.length === 0) {
-      setMostrarFormDestino(true);
+    if (enTauri() && (estadoLibro !== "listo" || !contextoLibro)) return;
+    const generacion = enTauri() ? contextoLibro!.generacion : undefined;
+    try {
+      const lista = await listarDestinosSync(generacion);
+      if (!sigueVigente(generacion)) return;
+      setDestinos(lista);
+      if (lista.length === 0) setMostrarFormDestino(true);
+    } catch (error) {
+      if (sigueVigente(generacion)) {
+        setAviso({ tipo: "error", texto: String(error) });
+      }
     }
-  }, []);
+  }, [estadoLibro, contextoLibro?.generacion]);
 
   useEffect(() => {
     cargarDestinos();
@@ -128,12 +148,14 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
 
     setExportando(true);
     try {
+      const generacionOperacion = capturarGeneracion();
       const res = await exportarCopiaSeguridad({
         ruta_destino: rutaExportar.trim() || undefined,
         cifrado: modoCifrado,
         frase_paso: modoCifrado ? fraseExport1 : undefined,
         confirmacion_frase_paso: modoCifrado ? fraseExport2 : undefined,
-      });
+      }, generacionOperacion);
+      if (!sigueVigente(generacionOperacion)) return;
 
       if (res.contenido_descarga && typeof window !== "undefined") {
         const blob = new Blob([res.contenido_descarga], { type: "text/plain;charset=utf-8" });
@@ -210,12 +232,14 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
     setImportando(true);
     setResumenImportacion(null);
     try {
+      const generacionOperacion = capturarGeneracion();
       const res = await importarCopiaSeguridad({
         ruta_origen: rutaImportar.trim() || undefined,
         contenido_archivo: archivoContenidoWeb || undefined,
         nombre_archivo: archivoNombreWeb || undefined,
         frase_paso: fraseImportar || undefined,
-      });
+      }, generacionOperacion);
+      if (!sigueVigente(generacionOperacion)) return;
       setResumenImportacion(res);
       setConfirmarImportacion(false);
       setFraseImportar("");
@@ -258,6 +282,7 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
 
     setGuardandoDestino(true);
     try {
+      const generacionOperacion = capturarGeneracion();
       await agregarOGuardarDestinoSync({
         alias: aliasDestino.trim() || undefined,
         tipo: tipoDestino,
@@ -266,7 +291,8 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
         usuario_git: tipoDestino === "git" && protocoloGit === "https" ? usuarioGit.trim() : undefined,
         token_o_clave_git: tipoDestino === "git" && protocoloGit === "https" ? tokenGit.trim() : undefined,
         frase_paso: fraseSync,
-      });
+      }, generacionOperacion);
+      if (!sigueVigente(generacionOperacion)) return;
       await cargarDestinos();
       setMostrarFormDestino(false);
       setAliasDestino("");
@@ -294,7 +320,9 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
     setAviso(null);
     setSincronizandoId(dst.id);
     try {
-      const inf = await sincronizarDestinoEspecifico(dst);
+      const generacionOperacion = capturarGeneracion();
+      const inf = await sincronizarDestinoEspecifico(dst, generacionOperacion);
+      if (!sigueVigente(generacionOperacion)) return;
       setInformeSync(inf);
       await cargarDestinos();
       await onLibroActualizado();
@@ -317,7 +345,9 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
     setAviso(null);
     setSincronizandoTodos(true);
     try {
-      const res = await sincronizarTodosLosDestinos();
+      const generacionOperacion = capturarGeneracion();
+      const res = await sincronizarTodosLosDestinos(generacionOperacion);
+      if (!sigueVigente(generacionOperacion)) return;
       setInformeSync({
         enviados: res.total_enviados,
         recibidos: res.total_recibidos,
@@ -351,10 +381,12 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
     setAviso(null);
     setActualizandoCreds(true);
     try {
+      const generacionOperacion = capturarGeneracion();
       await actualizarCredencialesGit({
         usuario_git: credUsuario,
         token_o_clave_git: credToken,
-      });
+      }, generacionOperacion);
+      if (!sigueVigente(generacionOperacion)) return;
       setMostrarFormCredenciales(false);
       setCredToken("");
       setAviso({
@@ -813,7 +845,9 @@ export default function VistaRespaldo({ onLibroActualizado }: VistaRespaldoProps
                   type="button"
                   className="btn btn-danger"
                   onClick={async () => {
-                    const lista = await eliminarDestinoSync(destinoPorEliminar.id);
+                    const generacionOperacion = capturarGeneracion();
+                    const lista = await eliminarDestinoSync(destinoPorEliminar.id, generacionOperacion);
+                    if (!sigueVigente(generacionOperacion)) return;
                     setDestinos(lista);
                     setDestinoPorEliminar(null);
                     setAviso({ tipo: "exito", texto: "Destino eliminado de la lista." });

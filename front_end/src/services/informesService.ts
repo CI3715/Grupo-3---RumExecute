@@ -1,6 +1,6 @@
 "use client";
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./tauriInvoke";
 import { CuentaItem } from "../views/cuentas/ListaCuentas";
 import { MovimientoItem } from "../components/modals/ModalCorregirMovimiento";
 import { TasaCambioItem } from "../types/tasas";

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { normalizarMontoInput, completarDecimalesOnBlur } from "../../utils/formato";
 import { listarMonedas } from "../../services/tasasService";
+import { useAuth } from "../../context/AuthContext";
 
 export interface EntradaCuentaForm {
   nombre: string;
@@ -51,14 +52,36 @@ export default function ModalNuevaCuenta({
   const [confirmando, setConfirmando] = useState(false);
   const [errorActivo, setErrorActivo] = useState<ErrorValidacion | null>(null);
   const [listaMonedas, setListaMonedas] = useState<MonedaItem[]>(MONEDAS_DEFAULT);
+  const { contextoLibro, estadoLibro } = useAuth();
 
   useEffect(() => {
-    if (isOpen) {
-      listarMonedas()
-        .then((cat) => cat?.length && setListaMonedas(cat))
-        .catch(() => {});
+    if (!isOpen) return;
+
+    const enTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (enTauri && (estadoLibro !== "listo" || !contextoLibro)) {
+      return;
     }
-  }, [isOpen]);
+
+    let cancelado = false;
+    const generacion = enTauri ? contextoLibro!.generacion : undefined;
+
+    listarMonedas(generacion)
+      .then((catalogo) => {
+        if (!cancelado) {
+          setListaMonedas(catalogo);
+        }
+      })
+      .catch((error) => {
+        if (!cancelado) {
+          console.error("Error al cargar monedas de la cuenta:", error);
+        }
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [isOpen, estadoLibro, contextoLibro?.generacion]);
 
   useEffect(() => {
     if (errorExterno) setErrorActivo(errorExterno);
