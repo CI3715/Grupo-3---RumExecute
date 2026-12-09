@@ -423,4 +423,227 @@ mod tests {
             Some(Decimal::new(2500, 2))
         );
     }
+
+    #[test]
+    fn expone_campos_grafica_presupuesto_y_desglose_subcategorias() {
+        let reloj = RelojFijo(Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).single().unwrap());
+        let mut repo = RepositorioLibroEnMemoria::nuevo();
+        let mut ids = IdsSecuenciales { contador: 0 };
+
+        repo.guardar(EventoLibro::nuevo_cuenta_creada(
+            "evt-cta-1",
+            reloj.ahora(),
+            "disp-a",
+            DatosCuentaCreada {
+                id_cuenta: "cta-1".to_string(),
+                nombre: "Banco".to_string(),
+                tipo: TipoCuenta::Banco,
+                moneda: CodigoMoneda::USD,
+                saldo_inicial: Monto::new(Decimal::new(100000, 2), CodigoMoneda::USD),
+            },
+        ))
+        .unwrap();
+
+        let sub_cafe = crear_subcategoria(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaCrearSubcategoria {
+                id_padre: "alimentacion".to_string(),
+                nombre: "Café".to_string(),
+            },
+        )
+        .unwrap();
+
+        let sub_super = crear_subcategoria(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaCrearSubcategoria {
+                id_padre: "alimentacion".to_string(),
+                nombre: "Supermercado".to_string(),
+            },
+        )
+        .unwrap();
+
+        definir_presupuesto(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaDefinirPresupuesto {
+                id_categoria: "alimentacion".to_string(),
+                monto_limite: Decimal::new(100, 0),
+                umbral_porcentaje: Some(80),
+                mes_inicio: Some("2026-12".to_string()),
+            },
+        )
+        .unwrap();
+
+        registrar_movimiento(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-1".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "30,00".to_string(),
+                categoria: sub_cafe.id.clone(),
+                fecha: "2026-12-05".to_string(),
+                descripcion: "Latte".to_string(),
+            },
+        )
+        .unwrap();
+
+        registrar_movimiento(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-1".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "55,00".to_string(),
+                categoria: sub_super.id.clone(),
+                fecha: "2026-12-10".to_string(),
+                descripcion: "Mercado".to_string(),
+            },
+        )
+        .unwrap();
+
+        let informe = consultar_gasto_por_categoria(
+            &repo,
+            &reloj,
+            EntradaInformeGastoCategoria {
+                fecha_inicio: Some("2026-12-01".to_string()),
+                fecha_fin: Some("2026-12-31".to_string()),
+                id_cuenta: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(informe.moneda_base, "USD");
+        assert_eq!(informe.total_general, Some(Decimal::new(8500, 2)));
+        assert!(informe.tasas_faltantes.is_empty());
+        assert_eq!(informe.categorias.len(), 1);
+
+        let cat = &informe.categorias[0];
+        assert_eq!(cat.id_categoria, "alimentacion");
+        assert_eq!(cat.total, Some(Decimal::new(8500, 2)));
+        assert_eq!(cat.presupuesto_limite, Some(Decimal::new(100, 0)));
+        assert_eq!(cat.presupuesto_moneda.as_deref(), Some("USD"));
+        assert_eq!(cat.umbral_porcentaje, Some(80));
+        assert_eq!(cat.porcentaje_consumido, Some(85));
+        assert_eq!(cat.estado_presupuesto, Some(EstadoPresupuesto::CercaDelLimite));
+        assert_eq!(cat.subcategorias.len(), 2);
+        assert_eq!(cat.subcategorias[0].nombre, "Café");
+        assert_eq!(cat.subcategorias[0].total, Some(Decimal::new(3000, 2)));
+        assert_eq!(cat.subcategorias[1].nombre, "Supermercado");
+        assert_eq!(cat.subcategorias[1].total, Some(Decimal::new(5500, 2)));
+
+        // Verifica que el JSON contenga las claves que consume la interfaz (presupuestosService.ts)
+        let json = serde_json::to_value(&informe).unwrap();
+        let cat_json = &json["categorias"][0];
+        assert!(cat_json.get("presupuesto_limite").is_some());
+        assert!(cat_json.get("presupuesto_moneda").is_some());
+        assert!(cat_json.get("umbral_porcentaje").is_some());
+        assert!(cat_json.get("estado_presupuesto").is_some());
+        assert!(cat_json.get("porcentaje_consumido").is_some());
+        assert!(cat_json.get("subcategorias").is_some());
+    }
+
+    #[test]
+    fn tasa_faltante_en_una_categoria_no_oculta_el_total_de_otras() {
+        let reloj = RelojFijo(Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).single().unwrap());
+        let mut repo = RepositorioLibroEnMemoria::nuevo();
+        let mut ids = IdsSecuenciales { contador: 0 };
+
+        repo.guardar(EventoLibro::nuevo_cuenta_creada(
+            "evt-cta-usd",
+            reloj.ahora(),
+            "disp-a",
+            DatosCuentaCreada {
+                id_cuenta: "cta-usd".to_string(),
+                nombre: "Banco USD".to_string(),
+                tipo: TipoCuenta::Banco,
+                moneda: CodigoMoneda::USD,
+                saldo_inicial: Monto::new(Decimal::new(50000, 2), CodigoMoneda::USD),
+            },
+        ))
+        .unwrap();
+
+        repo.guardar(EventoLibro::nuevo_cuenta_creada(
+            "evt-cta-eur",
+            reloj.ahora(),
+            "disp-a",
+            DatosCuentaCreada {
+                id_cuenta: "cta-eur".to_string(),
+                nombre: "Banco EUR".to_string(),
+                tipo: TipoCuenta::Banco,
+                moneda: CodigoMoneda::EUR,
+                saldo_inicial: Monto::new(Decimal::new(50000, 2), CodigoMoneda::EUR),
+            },
+        ))
+        .unwrap();
+
+        registrar_movimiento(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-usd".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "20,00".to_string(),
+                categoria: "alimentacion".to_string(),
+                fecha: "2026-12-05".to_string(),
+                descripcion: "Almuerzo".to_string(),
+            },
+        )
+        .unwrap();
+
+        registrar_movimiento(
+            &mut repo,
+            &reloj,
+            &mut ids,
+            EntradaRegistrarMovimiento {
+                id_cuenta: "cta-eur".to_string(),
+                tipo: "gasto".to_string(),
+                monto: "15,00".to_string(),
+                categoria: "transporte".to_string(),
+                fecha: "2026-12-06".to_string(),
+                descripcion: "Tren".to_string(),
+            },
+        )
+        .unwrap();
+
+        let informe = consultar_gasto_por_categoria(
+            &repo,
+            &reloj,
+            EntradaInformeGastoCategoria {
+                fecha_inicio: Some("2026-12-01".to_string()),
+                fecha_fin: Some("2026-12-31".to_string()),
+                id_cuenta: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(informe.total_general, None);
+        assert_eq!(informe.tasas_faltantes.len(), 1);
+        assert_eq!(informe.tasas_faltantes[0].moneda_origen, "EUR");
+        assert_eq!(informe.tasas_faltantes[0].moneda_destino, "USD");
+
+        let alim = informe
+            .categorias
+            .iter()
+            .find(|c| c.id_categoria == "alimentacion")
+            .unwrap();
+        assert_eq!(alim.total, Some(Decimal::new(2000, 2)));
+        assert!(alim.tasas_faltantes.is_empty());
+
+        let transp = informe
+            .categorias
+            .iter()
+            .find(|c| c.id_categoria == "transporte")
+            .unwrap();
+        assert_eq!(transp.total, None);
+        assert_eq!(transp.tasas_faltantes.len(), 1);
+    }
 }
