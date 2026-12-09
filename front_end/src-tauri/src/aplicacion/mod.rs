@@ -3,6 +3,7 @@ pub mod cambiar_moneda_base;
 pub mod cerrar_sesion;
 pub mod consultar_gasto_por_categoria;
 pub mod consultar_patrimonio;
+pub mod consultar_evolucion_patrimonio;
 pub mod corregir_movimiento;
 pub mod crear_categoria;
 pub mod crear_cuenta;
@@ -45,6 +46,7 @@ pub mod sincronizar_cambios;
 pub mod sugerir_categoria;
 pub mod cola_offline;
 pub mod consultar_evolucion_mensual;
+pub(crate) mod rango_mensual;
 
 #[cfg(test)]
 mod pruebas_entrega4;
