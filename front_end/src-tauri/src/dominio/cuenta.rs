@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -5,6 +6,7 @@ use std::str::FromStr;
 use super::errores::ErrorDominio;
 use super::moneda::CodigoMoneda;
 use super::monto::Monto;
+use super::tasa_cambio::HistorialTasas;
 
 /// Tipos de cuenta soportados según RF-LIB-01.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -125,6 +127,34 @@ impl Cuenta {
 
         Ok(())
     }
+
+    /// Verifica que la cuenta pueda asociarse a un grupo: misma moneda o existencia
+    /// de una tasa directa vigente desde `moneda_grupo` hacia `self.moneda`.
+    pub fn validar_compatibilidad_grupo(
+        &self,
+        moneda_grupo: CodigoMoneda,
+        fecha_consulta: NaiveDate,
+        historial: &HistorialTasas,
+    ) -> Result<(), ErrorDominio> {
+        if self.moneda == moneda_grupo {
+            return Ok(());
+        }
+
+        if historial
+            .obtener_tasa_directa_vigente(moneda_grupo, self.moneda, fecha_consulta)
+            .is_some()
+        {
+            return Ok(());
+        }
+
+        Err(ErrorDominio::new(
+            "moneda",
+            format!(
+                "No existe una tasa directa vigente de {} a {} para asociar esta cuenta al grupo.",
+                moneda_grupo, self.moneda
+            ),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -241,5 +271,70 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(error.campo, "moneda");
+    }
+
+    #[test]
+    fn test_compatibilidad_grupo_acepta_distinta_moneda_con_tasa_directa_y_rechaza_sin_ella() {
+        use super::super::tasa_cambio::TasaCambio;
+        use chrono::{TimeZone, Utc};
+        use std::str::FromStr;
+
+        let cuenta_ves = Cuenta::nueva(
+            "cta-ves",
+            "Cuenta VES",
+            TipoCuenta::Banco,
+            CodigoMoneda::VES,
+            Monto::cero(CodigoMoneda::VES),
+        )
+        .unwrap();
+        let fecha = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let ahora = Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).single().unwrap();
+
+        // Sin tasas: rechaza USD -> VES
+        let historial_vacio = HistorialTasas::nuevo();
+        let err = cuenta_ves
+            .validar_compatibilidad_grupo(CodigoMoneda::USD, fecha, &historial_vacio)
+            .unwrap_err();
+        assert_eq!(err.campo, "moneda");
+
+        // Con solo tasa inversa VES -> USD: rechaza USD -> VES
+        let mut historial_inversa = HistorialTasas::nuevo();
+        historial_inversa.registrar(
+            TasaCambio::nueva(
+                CodigoMoneda::VES,
+                CodigoMoneda::USD,
+                Decimal::from_str("0.02").unwrap(),
+                fecha,
+                "Inversa",
+                ahora,
+            )
+            .unwrap(),
+        );
+        let err_inv = cuenta_ves
+            .validar_compatibilidad_grupo(CodigoMoneda::USD, fecha, &historial_inversa)
+            .unwrap_err();
+        assert_eq!(err_inv.campo, "moneda");
+
+        // Con tasa directa USD -> VES: acepta
+        let mut historial_directa = HistorialTasas::nuevo();
+        historial_directa.registrar(
+            TasaCambio::nueva(
+                CodigoMoneda::USD,
+                CodigoMoneda::VES,
+                Decimal::from_str("50.00").unwrap(),
+                fecha,
+                "BCV",
+                ahora,
+            )
+            .unwrap(),
+        );
+        assert!(cuenta_ves
+            .validar_compatibilidad_grupo(CodigoMoneda::USD, fecha, &historial_directa)
+            .is_ok());
+
+        // Misma moneda siempre acepta sin requerir tasas
+        assert!(cuenta_ves
+            .validar_compatibilidad_grupo(CodigoMoneda::VES, fecha, &historial_vacio)
+            .is_ok());
     }
 }

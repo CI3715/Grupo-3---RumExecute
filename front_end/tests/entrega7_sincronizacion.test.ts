@@ -290,4 +290,159 @@ describe("Entrega 7: Sincronización de Gastos de Grupo, Idempotencia y Cola sin
     assert.strictEqual(peticionesRecibidas[0].headers["Idempotency-Key"], opInvalida.idempotency_key);
     assert.strictEqual(peticionesRecibidas[1].headers["Idempotency-Key"], opCena.idempotency_key);
   });
+
+  test("5. Permite asignar cuenta de distinta moneda con tasa directa estricta y convierte montos a la fecha del gasto", async () => {
+    localStorage.setItem(
+      "cuentas_claras_session_user",
+      JSON.stringify({ id: "user-beto", nombre_usuario: "beto", nombre_visible: "Beto Gómez" })
+    );
+    localStorage.setItem("cuentas_claras_session_token", "token-beto-valido");
+    localStorage.setItem(
+      "cuentas_claras_libro_local_v1",
+      JSON.stringify({
+        cuentas: [
+          {
+            id: "cta-banco-ves",
+            nombre: "Banco VES",
+            tipo: "banco",
+            moneda: "VES",
+            saldo_formateado: "Bs. 1.000,00",
+          },
+        ],
+        saldosIniciales: { "cta-banco-ves": 1000 },
+        movimientosPorCuenta: { "cta-banco-ves": [] },
+        categoriasGasto: [],
+        categoriasIngreso: [],
+      })
+    );
+
+    // Solo tasa inversa VES -> USD: debe rechazar asociar cuenta VES a grupo USD
+    localStorage.setItem(
+      "cuentas_claras_tasas_cambio",
+      JSON.stringify([
+        {
+          id: "t-inv",
+          origen: "VES",
+          destino: "USD",
+          valor: 0.02,
+          fecha_vigencia: "2026-11-20",
+          fuente: "Inversa",
+          momento_registro: "2026-11-20T10:00:00Z",
+        },
+      ])
+    );
+
+    await assert.rejects(
+      () => elegirCuentaGrupo("grp-usd", "cta-banco-ves", "USD", undefined, "VES"),
+      /tasa directa/i
+    );
+
+    // Registrar tasa directa USD -> VES = 50 con vigencia 2026-11-20
+    localStorage.setItem(
+      "cuentas_claras_tasas_cambio",
+      JSON.stringify([
+        {
+          id: "t-dir",
+          origen: "USD",
+          destino: "VES",
+          valor: 50,
+          fecha_vigencia: "2026-11-20",
+          fuente: "BCV",
+          momento_registro: "2026-11-20T10:00:00Z",
+        },
+      ])
+    );
+
+    await elegirCuentaGrupo("grp-usd", "cta-banco-ves", "USD", undefined, "VES");
+
+    // Sincronizar dos gastos: uno el 2026-11-22 (tiene tasa 50) y otro histórico el 2026-11-10 (sin tasa a esa fecha)
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        eventos: [
+          {
+            id: "ev-usd-reciente",
+            posicion: 1,
+            usuario_id: "user-beto",
+            grupo_id: "grp-usd",
+            nombre_grupo: "Grupo USD",
+            gasto_id: "gst-1",
+            concepto: "Cena",
+            fecha: "2026-11-22T12:00:00Z",
+            moneda: "USD",
+            monto_parte: "10.00",
+            incluye_redondeo: false,
+          },
+          {
+            id: "ev-usd-historico",
+            posicion: 2,
+            usuario_id: "user-beto",
+            grupo_id: "grp-usd",
+            nombre_grupo: "Grupo USD",
+            gasto_id: "gst-2",
+            concepto: "Café previo",
+            fecha: "2026-11-10T12:00:00Z",
+            moneda: "USD",
+            monto_parte: "5.00",
+            incluye_redondeo: false,
+          },
+        ],
+        nuevo_cursor: 2,
+        quedan_mas: false,
+      }),
+    });
+
+    const res1 = await sincronizarCambios();
+    assert.strictEqual(res1.eventos_aplicados, 1);
+    assert.strictEqual(res1.partes_pendientes, 1);
+
+    const { movs: movs1, saldoActual: saldo1 } = leerMovimientosYCalcularSaldo("cta-banco-ves");
+    assert.strictEqual(movs1.length, 1);
+    assert.strictEqual(movs1[0].monto_num, 500);
+    assert.strictEqual(Math.round(saldo1 * 100) / 100, 500);
+
+    // Registrar tasa histórica USD -> VES = 40 el 2026-11-01 y volver a sincronizar -> aplica el pendiente
+    localStorage.setItem(
+      "cuentas_claras_tasas_cambio",
+      JSON.stringify([
+        {
+          id: "t-dir",
+          origen: "USD",
+          destino: "VES",
+          valor: 50,
+          fecha_vigencia: "2026-11-20",
+          fuente: "BCV",
+          momento_registro: "2026-11-20T10:00:00Z",
+        },
+        {
+          id: "t-hist",
+          origen: "USD",
+          destino: "VES",
+          valor: 40,
+          fecha_vigencia: "2026-11-01",
+          fuente: "BCV-Hist",
+          momento_registro: "2026-11-22T15:00:00Z",
+        },
+      ])
+    );
+
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        eventos: [],
+        nuevo_cursor: 2,
+        quedan_mas: false,
+      }),
+    });
+
+    const res2 = await sincronizarCambios();
+    assert.strictEqual(res2.eventos_aplicados, 1);
+    assert.strictEqual(res2.partes_pendientes, 0);
+
+    const { movs: movs2, saldoActual: saldo2 } = leerMovimientosYCalcularSaldo("cta-banco-ves");
+    assert.strictEqual(movs2.length, 2);
+    assert.strictEqual(Math.round(saldo2 * 100) / 100, 300); // 1000 - 500 - 200
+  });
 });
