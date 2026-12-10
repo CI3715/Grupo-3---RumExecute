@@ -1276,3 +1276,21 @@ fn error_presupuesto(error: ErrorPresupuesto) -> ErrorComando {
         }
     }
 }
+
+/// Devuelve la versión exacta del paquete (`CARGO_PKG_VERSION`), idéntica en todas las plataformas.
+#[tauri::command]
+pub fn obtener_version_app() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::obtener_version_app;
+
+    #[test]
+    fn obtener_version_app_coincide_con_cargo_pkg_version() {
+        let version = obtener_version_app();
+        assert!(!version.trim().is_empty());
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    }
+}

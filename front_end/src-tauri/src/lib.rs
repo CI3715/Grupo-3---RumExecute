@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use tauri::Manager;
 
+use infraestructura::config_api::{cliente_http, construir_url_endpoint};
 use infraestructura::gestor_libros::EstadoLibros;
 use infraestructura::gestor_libros::CoordinadorSesion;
 use infraestructura::cliente_auth::obtener_token_keyring;
@@ -41,9 +42,11 @@ fn greet(name: &str) -> String {
 #[tauri::command]
 async fn ping_servidor() -> Result<PingResult, String> {
     let inicio = Instant::now();
-    let url = "http://127.0.0.1:8000/ping";
+    let url = construir_url_endpoint("/ping");
 
-    let response = reqwest::get(url)
+    let response = cliente_http(10)
+        .get(&url)
+        .send()
         .await
         .map_err(|e| format!("No se pudo conectar con el servidor backend en {}. Asegúrese de que el servidor esté activo. Detalle: {}", url, e))?;
 
@@ -141,6 +144,7 @@ pub fn run() {
             comandos::sugerir_categoria,
             comandos::registrar_movimiento_con_avisos,
             comandos::obtener_moneda_base,
+            comandos::obtener_version_app,
             comandos_sincronizacion::exportar_copia_seguridad,
             comandos_sincronizacion::importar_copia_seguridad,
             comandos_sincronizacion::obtener_configuracion_sincronizacion,

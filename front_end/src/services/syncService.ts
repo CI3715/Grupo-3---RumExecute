@@ -1,7 +1,8 @@
 import { invoke } from "./tauriInvoke";
 import { formatearMontoConSigno } from "../utils/formato";
+import { obtenerUrlBaseApi } from "./configApi";
 
-const BACKEND_URL = "http://127.0.0.1:8000";
+const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 const STORAGE_KEY_LIBRO_LOCAL = "cuentas_claras_libro_local_v1";
 

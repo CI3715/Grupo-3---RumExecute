@@ -3,13 +3,9 @@
 
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
-use std::env;
 
+use super::config_api::{cliente_http, construir_url_endpoint};
 use super::sqlite_repo::{EventoServidorRecibido, OperacionGastoOffline};
-
-fn obtener_url_base_backend() -> String {
-    env::var("BACKEND_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string())
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RespuestaCambiosBackend {
@@ -22,8 +18,8 @@ pub async fn peticion_obtener_cambios(
     desde: i64,
     token: &str,
 ) -> Result<RespuestaCambiosBackend, String> {
-    let client = reqwest::Client::new();
-    let url = format!("{}/cambios?desde={}", obtener_url_base_backend(), desde);
+    let client = cliente_http(20);
+    let url = construir_url_endpoint(&format!("/cambios?desde={desde}"));
 
     let resp = client
         .get(&url)
@@ -50,8 +46,8 @@ pub async fn peticion_enviar_gasto_offline(
     operacion: &OperacionGastoOffline,
     token: &str,
 ) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
-    let url = format!("{}/grupos/{}/gastos", obtener_url_base_backend(), operacion.grupo_id);
+    let client = cliente_http(20);
+    let url = construir_url_endpoint(&format!("/grupos/{}/gastos", operacion.grupo_id));
 
     let mut headers = HeaderMap::new();
     if let Ok(val) = HeaderValue::from_str(&operacion.idempotency_key) {

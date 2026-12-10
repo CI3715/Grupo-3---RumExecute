@@ -1,4 +1,5 @@
 import { invoke } from "./tauriInvoke";
+import { obtenerUrlBaseApi } from "./configApi";
 export interface DatosUsuario {
   id: string;
   nombre_usuario: string;
@@ -22,7 +23,7 @@ export interface EntradaLogin {
   correo: string;
   contrasena: string;
 }
-const BACKEND_URL = "http://127.0.0.1:8000";
+const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 const STORAGE_KEY_USUARIO = "cuentas_claras_session_user";
 const MSG_SIN_CONEXION = "Sin conexión con el servidor. Tu libro personal sigue funcionando normalmente.";
@@ -47,7 +48,7 @@ export async function verificarEstadoServidor(): Promise<boolean> {
       await invoke("ping_servidor");
       return true;
     }
-    const res = await fetch(`${BACKEND_URL}/ping`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${BACKEND_URL}/ping`, { signal: AbortSignal.timeout(5000) });
     return res.ok;
   } catch {
     return false;
