@@ -88,10 +88,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <footer className="app-footer">
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 500 }}>
-          <span>Datos guardados localmente</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 500, flexWrap: "wrap" }}>
+          <span>Datos personales en tu dispositivo</span>
           <span style={{ color: "var(--border-subtle)" }}>•</span>
-          <span style={{ color: "var(--text-muted)" }}>Sin nube. Siempre tuyos.</span>
+          <span style={{ color: "var(--text-muted)" }}>Sincronización colaborativa opcional</span>
         </div>
       </footer>
 

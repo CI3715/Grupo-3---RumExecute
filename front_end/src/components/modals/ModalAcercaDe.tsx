@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { obtenerVersionApp, InfoVersionApp } from "../../services/informesService";
 import { Boton } from "../ui";
 
@@ -13,15 +13,32 @@ export default function ModalAcercaDe({ isOpen, onClose }: ModalAcercaDeProps) {
   const [info, setInfo] = useState<InfoVersionApp>({
     version: "1.0.0",
     nombre: "Cuentas Claras",
-    licencia: "MIT",
+    licencia: "Apache-2.0",
   });
+  const btnCerrarRef = useRef<HTMLButtonElement | null>(null);
+  const elementoPrevioRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    elementoPrevioRef.current = document.activeElement as HTMLElement | null;
+    btnCerrarRef.current?.focus();
+
     obtenerVersionApp()
       .then((res) => setInfo(res))
       .catch(() => {});
-  }, [isOpen]);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      elementoPrevioRef.current?.focus?.();
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -42,7 +59,7 @@ export default function ModalAcercaDe({ isOpen, onClose }: ModalAcercaDeProps) {
             <h3 id="acerca-de-titulo" className="modal-title">Acerca de {info.nombre}</h3>
             <p className="modal-subtitle">Versión v{info.version}</p>
           </div>
-          <button onClick={onClose} className="btn-close" title="Cerrar">
+          <button ref={btnCerrarRef} onClick={onClose} className="btn-close" title="Cerrar" aria-label="Cerrar">
             ✕
           </button>
         </div>

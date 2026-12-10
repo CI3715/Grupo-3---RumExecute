@@ -230,6 +230,18 @@ export default function VistaPresupuestos({
 
     let cancelado = false;
 
+    if (!fechaDesde || !fechaHasta) {
+      setCargandoInforme(false);
+      setErrorInforme("Debes seleccionar una fecha inicial y una fecha final.");
+      return;
+    }
+
+    if (fechaDesde > fechaHasta) {
+      setCargandoInforme(false);
+      setErrorInforme("La fecha inicial no puede ser posterior a la fecha final.");
+      return;
+    }
+
     setCargandoInforme(true);
     setErrorInforme(null);
 

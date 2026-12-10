@@ -73,6 +73,14 @@ export default function VistaPatrimonio({
     const valLimpio = registroRapido.valor.trim().replace(",", ".");
     const num = parseFloat(valLimpio);
 
+    if (registroRapido.origen === registroRapido.destino) {
+      setRegistroRapido((prev) => ({
+        ...prev,
+        error: "La moneda de origen y destino deben ser distintas.",
+      }));
+      return;
+    }
+
     if (isNaN(num) || num <= 0) {
       setRegistroRapido((prev) => ({ ...prev, error: "El valor debe ser mayor a 0." }));
       return;
