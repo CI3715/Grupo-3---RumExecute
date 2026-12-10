@@ -108,8 +108,8 @@ export default function GraficaLineaEvolucion({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           style={{ width: "100%", minWidth: `${Math.min(W, 420)}px`, height: "auto", display: "block" }}
-          role="img"
-          aria-label="Evolución mensual del patrimonio"
+          role="group"
+          aria-label="Gráfica de evolución mensual del patrimonio"
         >
           {/* Líneas guía horizontales */}
           {[0, 0.25, 0.5, 0.75, 1].map((f) => {
@@ -146,9 +146,24 @@ export default function GraficaLineaEvolucion({
             return (
               <g
                 key={p.mes}
+                role="button"
+                tabIndex={0}
+                aria-label={
+                  p.total !== null
+                    ? `${formatearMesCorto(p.mes)}: ${formatearMonto(p.total, monedaBase)}`
+                    : `${formatearMesCorto(p.mes)}: falta tasa de cambio`
+                }
+                aria-pressed={seleccionado}
                 style={{ cursor: "pointer" }}
                 onMouseEnter={() => setActivoIdx(i)}
+                onFocus={() => setActivoIdx(i)}
                 onClick={() => setActivoIdx(i)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActivoIdx(i);
+                  }
+                }}
               >
                 {p.total !== null ? (
                   <>

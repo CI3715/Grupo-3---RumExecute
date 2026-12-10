@@ -109,8 +109,8 @@ export default function GraficaBarrasAgrupadas({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           style={{ width: "100%", minWidth: `${Math.min(W, 460)}px`, height: "auto", display: "block" }}
-          role="img"
-          aria-label="Evolución mensual de ingresos, gastos y resultado neto"
+          role="group"
+          aria-label="Gráfica de evolución mensual de ingresos, gastos y resultado neto"
         >
           {[0, 0.25, 0.5, 0.75, 1].map((f) => {
             const val = maxVal * f;
@@ -136,9 +136,24 @@ export default function GraficaBarrasAgrupadas({
             return (
               <g
                 key={p.mes}
+                role="button"
+                tabIndex={0}
+                aria-label={
+                  sinTasa
+                    ? `${formatearMesCorto(p.mes)}: falta tasa de cambio`
+                    : `${formatearMesCorto(p.mes)}: ingresos ${formatearMonto(p.ingresos ?? 0, monedaBase)}, gastos ${formatearMonto(p.gastos ?? 0, monedaBase)}, neto ${formatearMonto(p.neto ?? 0, monedaBase)}`
+                }
+                aria-pressed={seleccionado}
                 style={{ cursor: "pointer" }}
                 onMouseEnter={() => setActivoIdx(i)}
+                onFocus={() => setActivoIdx(i)}
                 onClick={() => setActivoIdx(i)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActivoIdx(i);
+                  }
+                }}
               >
                 {seleccionado && (
                   <rect

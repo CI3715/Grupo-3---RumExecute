@@ -178,3 +178,10 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
   visibility: hidden !important;
   pointer-events: none !important;
 }
+
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--emerald-primary);
+  outline-offset: 2px;
+}

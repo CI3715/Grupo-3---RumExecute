@@ -71,6 +71,14 @@ export default function GraficaBarrasHorizontales({
               key={it.id}
               role={onSeleccionar ? "button" : undefined}
               tabIndex={onSeleccionar ? 0 : undefined}
+              aria-label={
+                it.tasaFaltanteTexto
+                  ? `${it.etiqueta}: ${it.tasaFaltanteTexto}`
+                  : `${it.etiqueta}: ${formatearMonto(
+                      it.valor ?? 0,
+                      it.moneda || monedaPorDefecto
+                    )}`
+              }
               onClick={() => onSeleccionar?.(it.id)}
               onKeyDown={(e) => {
                 if (onSeleccionar && (e.key === "Enter" || e.key === " ")) {
@@ -80,6 +88,8 @@ export default function GraficaBarrasHorizontales({
               }}
               onMouseEnter={() => setHoverId(it.id)}
               onMouseLeave={() => setHoverId(null)}
+              onFocus={() => setHoverId(it.id)}
+              onBlur={() => setHoverId(null)}
               style={{
                 padding: "8px 10px",
                 borderRadius: "10px",

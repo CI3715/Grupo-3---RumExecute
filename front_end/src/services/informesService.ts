@@ -74,7 +74,7 @@ export async function obtenerVersionApp(): Promise<InfoVersionApp> {
         return {
           version: version.trim(),
           nombre: "Cuentas Claras",
-          licencia: "MIT",
+          licencia: "Apache-2.0",
         };
       }
     } catch {}
@@ -82,7 +82,7 @@ export async function obtenerVersionApp(): Promise<InfoVersionApp> {
   return {
     version: VERSION_FALLBACK,
     nombre: "Cuentas Claras",
-    licencia: "MIT",
+    licencia: "Apache-2.0",
   };
 }
 
