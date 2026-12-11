@@ -3,14 +3,10 @@
 
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
-use std::env;
 
 use super::cliente_auth::{borrar_token_keyring, obtener_token_keyring};
+use super::configuracion::obtener_url_base_backend;
 use super::sqlite_repo::{EventoServidorRecibido, OperacionGastoOffline};
-
-fn obtener_url_base_backend() -> String {
-    env::var("BACKEND_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string())
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RespuestaCambiosBackend {

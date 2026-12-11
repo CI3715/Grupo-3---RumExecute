@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  NEXT_PUBLIC_CUENTAS_CLARAS_API_URL: https://grupo-3-rumexecute.onrender.com
+  BACKEND_URL: https://grupo-3-rumexecute.onrender.com
+
 jobs:
   validate:
     runs-on: ubuntu-22.04

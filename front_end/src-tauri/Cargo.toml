@@ -2,7 +2,7 @@
 name = "cuentas_claras"
 version = "1.0.0"
 description = "A Tauri App"
-authors = ["Bueno, Santiago; Hernández, Victor; Paulo, David; Quijada, Daniel"]
+authors = ["you"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

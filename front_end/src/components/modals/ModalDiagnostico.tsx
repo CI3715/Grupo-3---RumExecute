@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { BACKEND_URL } from "../../config/backend";
 
 interface PingResult {
   estado: string;
@@ -109,7 +110,7 @@ export default function ModalDiagnostico({ isOpen, onClose }: ModalDiagnosticoPr
           {error && (
             <div className="alert-box">
               <strong>No se pudo conectar:</strong> {error}. Asegúrate de tener el servidor encendido en{" "}
-              <code>http://127.0.0.1:8000</code>.
+              <code>{BACKEND_URL}</code>.
             </div>
           )}
         </div>

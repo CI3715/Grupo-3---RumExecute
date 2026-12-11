@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { BACKEND_URL } from "../config/backend";
 export interface DatosUsuario {
   id: string;
   nombre_usuario: string;
@@ -22,7 +23,6 @@ export interface EntradaLogin {
   correo: string;
   contrasena: string;
 }
-const BACKEND_URL = "http://127.0.0.1:8000";
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 const STORAGE_KEY_USUARIO = "cuentas_claras_session_user";
 const MSG_SIN_CONEXION = "Sin conexión con el servidor. Tu libro personal sigue funcionando normalmente.";

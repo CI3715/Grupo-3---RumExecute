@@ -3,14 +3,11 @@
 
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
-use std::env;
+
+use super::configuracion::obtener_url_base_backend;
 
 const SERVICIO_KEYRING: &str = "cuentas_claras_app";
 const USUARIO_KEYRING: &str = "session_token";
-
-fn obtener_url_base_backend() -> String {
-    env::var("BACKEND_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string())
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatosUsuario {
