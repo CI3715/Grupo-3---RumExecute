@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use tauri::Manager;
 
+use infraestructura::configuracion::obtener_url_base_backend;
 use infraestructura::sqlite_repo::RepositorioLibroSqlite;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,9 +40,9 @@ fn greet(name: &str) -> String {
 #[tauri::command]
 async fn ping_servidor() -> Result<PingResult, String> {
     let inicio = Instant::now();
-    let url = "http://127.0.0.1:8000/ping";
+    let url = format!("{}/ping", obtener_url_base_backend());
 
-    let response = reqwest::get(url)
+    let response = reqwest::get(&url)
         .await
         .map_err(|e| format!("No se pudo conectar con el servidor backend en {}. Asegúrese de que el servidor esté activo. Detalle: {}", url, e))?;
 
