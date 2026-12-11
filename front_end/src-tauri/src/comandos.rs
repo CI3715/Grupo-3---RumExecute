@@ -932,8 +932,7 @@ pub struct EntradaEncolarGastoDto {
 pub fn elegir_cuenta_grupo(
     grupo_id: String,
     cuenta_id: String,
-    moneda_cuenta: String,
-    moneda_grupo: String,
+    moneda: String,
     repositorio: State<'_, Mutex<EstadoLibros>>,
     generacion_libro: u64,
 ) -> Result<ResultadoElegirCuentaDto, String> {
@@ -950,8 +949,7 @@ pub fn elegir_cuenta_grupo(
         .asignar_cuenta_grupo(
             &grupo_id,
             &cuenta_id,
-            &moneda_cuenta,
-            &moneda_grupo,
+            &moneda,
             momento_actual,
             "app-desktop",
         )
