@@ -132,18 +132,27 @@ fn reconstruir_cuentas(
     fecha_consulta: NaiveDate,
 ) -> Result<Vec<CuentaProyectada>, ErrorDominio> {
     let mut cuentas: Vec<CuentaProyectada> = Vec::new();
+    let mut cuentas_futuras = HashSet::new();
     let mut eventos_vistos = HashSet::new();
+
+    // Primera pasada: identificar las cuentas existentes
+    // a la fecha de consulta y las que se crearon después.
     for evento in eventos_ordenados {
         if !eventos_vistos.insert(evento.id().to_string()) {
             continue;
         }
 
-        match evento {
-            EventoLibro::CuentaCreada {
-                datos,
-                momento_registro,
-                ..
-            } if momento_registro.with_timezone(&chrono::Local).date_naive() <= fecha_consulta => {
+        if let EventoLibro::CuentaCreada {
+            datos,
+            momento_registro,
+            ..
+        } = evento
+        {
+            let fecha_creacion = momento_registro
+                .with_timezone(&chrono::Local)
+                .date_naive();
+
+            if fecha_creacion <= fecha_consulta {
                 cuentas.push(CuentaProyectada {
                     cuenta: Cuenta {
                         id: datos.id_cuenta.clone(),
@@ -153,59 +162,101 @@ fn reconstruir_cuentas(
                         saldo_inicial: datos.saldo_inicial,
                     },
                     saldo: datos.saldo_inicial,
-                })
+                });
+            } else {
+                cuentas_futuras.insert(datos.id_cuenta.clone());
             }
+        }
+    }
+
+    // Segunda pasada: aplicar los movimientos históricos.
+    // Las cuentas ya fueron reconstruidas independientemente
+    // del orden de llegada de los eventos.
+    eventos_vistos.clear();
+
+    for evento in eventos_ordenados {
+        if !eventos_vistos.insert(evento.id().to_string()) {
+            continue;
+        }
+
+        let movimiento = match evento {
             EventoLibro::MovimientoRegistrado { datos, .. }
                 if datos.fecha <= fecha_consulta =>
             {
-                let movimiento = Movimiento {
+                Some(Movimiento {
                     id: datos.id_movimiento.clone(),
                     id_cuenta: datos.id_cuenta.clone(),
                     tipo: datos.tipo,
                     monto: datos.monto,
                     categoria: datos.categoria.clone(),
-                    fecha: datos.fecha.clone(),
+                    fecha: datos.fecha,
                     descripcion: datos.descripcion.clone(),
                     id_movimiento_referenciado: None,
                     es_gasto_grupo: false,
-                };
-                aplicar_a_cuenta(&mut cuentas, &movimiento)?;
+                })
             }
+
             EventoLibro::MovimientoCorregido { datos, .. }
                 if datos.fecha <= fecha_consulta =>
             {
-                let movimiento = Movimiento {
+                Some(Movimiento {
                     id: datos.id_ajuste.clone(),
                     id_cuenta: datos.id_cuenta.clone(),
                     tipo: TipoMovimiento::Ajuste,
                     monto: datos.monto_ajuste,
                     categoria: None,
-                    fecha: datos.fecha.clone(),
+                    fecha: datos.fecha,
                     descripcion: datos.descripcion.clone(),
-                    id_movimiento_referenciado: Some(datos.id_movimiento_original.clone()),
+                    id_movimiento_referenciado: Some(
+                        datos.id_movimiento_original.clone()
+                    ),
                     es_gasto_grupo: false,
-                };
-                aplicar_a_cuenta(&mut cuentas, &movimiento)?;
+                })
             }
+
             EventoLibro::GastoDeGrupoAplicado { datos, .. }
                 if datos.fecha.date_naive() <= fecha_consulta =>
             {
-                let movimiento = Movimiento {
+                Some(Movimiento {
                     id: datos.id_movimiento.clone(),
                     id_cuenta: datos.id_cuenta.clone(),
                     tipo: TipoMovimiento::Gasto,
                     monto: datos.monto,
                     categoria: None,
-                    fecha: datos.fecha.date_naive().clone(),
-                    descripcion: format!("{} · {}", datos.nombre_grupo, datos.concepto),
+                    fecha: datos.fecha.date_naive(),
+                    descripcion: format!(
+                        "{} · {}",
+                        datos.nombre_grupo,
+                        datos.concepto
+                    ),
                     id_movimiento_referenciado: None,
                     es_gasto_grupo: true,
-                };
-                aplicar_a_cuenta(&mut cuentas, &movimiento)?;
+                })
             }
-            _ => {}
+
+            _ => None,
+        };
+
+        if let Some(movimiento) = movimiento {
+            let cuenta_existe = cuentas
+                .iter()
+                .any(|c| c.cuenta.id == movimiento.id_cuenta);
+
+            // Si la cuenta fue creada después de la fecha
+            // consultada, todavía no debe aparecer en el
+            // patrimonio de ese momento.
+            if !cuenta_existe
+                && cuentas_futuras.contains(&movimiento.id_cuenta)
+            {
+                continue;
+            }
+
+            // Una referencia a una cuenta realmente
+            // inexistente sigue produciendo un error.
+            aplicar_a_cuenta(&mut cuentas, &movimiento)?;
         }
     }
+
     Ok(cuentas)
 }
 
