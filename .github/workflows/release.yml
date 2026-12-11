@@ -10,6 +10,7 @@ permissions:
 
 env:
   NEXT_PUBLIC_CUENTAS_CLARAS_API_URL: https://grupo-3-rumexecute.onrender.com
+  CUENTAS_CLARAS_API_URL: https://grupo-3-rumexecute.onrender.com
   BACKEND_URL: https://grupo-3-rumexecute.onrender.com
 
 jobs:
@@ -207,8 +208,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Add release notices
+      - name: Flatten release installers and add notices
         run: |
+          find release-assets -mindepth 2 -type f \
+            \( -name '*.msi' -o -name '*.deb' -o -name '*.apk' \) \
+            -exec mv -f {} release-assets/ \;
           cp LICENSE release-assets/LICENSE
           cp THIRD-PARTY-NOTICES release-assets/THIRD-PARTY-NOTICES
 

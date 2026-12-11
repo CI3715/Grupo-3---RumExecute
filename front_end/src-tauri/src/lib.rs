@@ -10,8 +10,10 @@ use std::sync::Mutex;
 use std::time::Instant;
 use tauri::Manager;
 
-use infraestructura::configuracion::obtener_url_base_backend;
-use infraestructura::sqlite_repo::RepositorioLibroSqlite;
+use infraestructura::config_api::{cliente_http, construir_url_endpoint};
+use infraestructura::gestor_libros::EstadoLibros;
+use infraestructura::gestor_libros::CoordinadorSesion;
+use infraestructura::cliente_auth::obtener_token_keyring;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PingBackendResponse {
@@ -40,9 +42,11 @@ fn greet(name: &str) -> String {
 #[tauri::command]
 async fn ping_servidor() -> Result<PingResult, String> {
     let inicio = Instant::now();
-    let url = format!("{}/ping", obtener_url_base_backend());
+    let url = construir_url_endpoint("/ping");
 
-    let response = reqwest::get(&url)
+    let response = cliente_http(10)
+        .get(&url)
+        .send()
         .await
         .map_err(|e| format!("No se pudo conectar con el servidor backend en {}. Asegúrese de que el servidor esté activo. Detalle: {}", url, e))?;
 
@@ -77,10 +81,22 @@ pub fn run() {
         .setup(|app| {
             let directorio_datos = app.path().app_data_dir()?;
             fs::create_dir_all(&directorio_datos)?;
-            let ruta_libro = directorio_datos.join("cuentas_claras_libro.db");
-            let repositorio = RepositorioLibroSqlite::abrir(ruta_libro)
-                .map_err(|error| std::io::Error::other(error.0))?;
-            app.manage(Mutex::new(repositorio));
+            let estado_libros = match obtener_token_keyring()
+                .map_err(std::io::Error::other)?
+            {
+                Some(_) => {
+                    // Existe una sesión guardada, pero todavía no conocemos su identidad verificada
+                    EstadoLibros::nuevo_con_sesion_pendiente(directorio_datos)
+                }
+
+                None => {
+                    // No hay sesión: abrir directamente el libro local
+                    EstadoLibros::nuevo(directorio_datos)
+                        .map_err(std::io::Error::other)?
+                }
+            };
+            app.manage(Mutex::new(estado_libros));
+            app.manage(CoordinadorSesion::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -115,6 +131,7 @@ pub fn run() {
             comandos::listar_cola_offline,
             comandos::listar_partes_pendientes,
             comandos::obtener_cuenta_grupo,
+            comandos::obtener_contexto_libro,
             comandos::listar_categorias_arbol,
             comandos::crear_subcategoria,
             comandos::renombrar_categoria,
@@ -126,6 +143,8 @@ pub fn run() {
             comandos::consultar_gasto_por_categoria,
             comandos::sugerir_categoria,
             comandos::registrar_movimiento_con_avisos,
+            comandos::obtener_moneda_base,
+            comandos::obtener_version_app,
             comandos_sincronizacion::exportar_copia_seguridad,
             comandos_sincronizacion::importar_copia_seguridad,
             comandos_sincronizacion::obtener_configuracion_sincronizacion,

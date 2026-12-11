@@ -105,12 +105,14 @@ pub struct CuentaPatrimonioDto {
     pub moneda_original: String,
     pub tasa_aplicada: Option<String>,
     pub saldo_convertido: Option<String>,
+    pub saldo_convertido_formateado: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubtotalPatrimonioDto {
     pub moneda: String,
     pub total: String,
+    pub subtotal_convertido_formateado: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -136,6 +138,7 @@ pub struct TasaFaltanteDto {
 pub struct PatrimonioDto {
     pub fecha_consulta: String,
     pub moneda_base: String,
+    pub decimales_base: u32,
     pub cuentas: Vec<CuentaPatrimonioDto>,
     pub subtotales: Vec<SubtotalPatrimonioDto>,
     pub tasas_usadas: Vec<TasaUsadaDto>,

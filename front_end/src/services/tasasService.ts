@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./tauriInvoke";
 import {
   MonedaItem,
   TasaCambioItem,
@@ -9,7 +9,7 @@ import {
   SubtotalPatrimonio,
   TasaFaltanteInfo,
 } from "../types/tasas";
-import { formatearMonto } from "../utils/formato";
+import { formatearMonto, formatearMontoDecimal } from "../utils/formato";
 
 const enTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -71,37 +71,53 @@ export function obtenerFechaHoyISO(): string {
   return `${year}-${month}-${day}`;
 }
 
-export async function listarMonedas(): Promise<MonedaItem[]> {
+export async function listarMonedas(
+  generacionLibro?: number
+): Promise<MonedaItem[]> {
   if (enTauri()) {
-    try {
-      const res = await invoke<any>("listar_monedas");
-      if (Array.isArray(res) && res.length > 0) {
-        return res.map((m: any) => ({
-          codigo: m.codigo,
-          nombre: m.nombre,
-          simbolo: m.simbolo,
-          decimales: Number(m.decimales ?? 2),
-          es_fabrica: ["VES", "USD", "EUR", "USDT"].includes(m.codigo),
-        }));
-      }
-    } catch {
-      // Fallback
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const res = await invoke<any[]>("listar_monedas", {
+      generacionLibro,
+    });
+
+    if (!Array.isArray(res)) {
+      throw new Error("Respuesta inválida al consultar monedas.");
+    }
+
+    return res.map((m: any) => ({
+      codigo: m.codigo,
+      nombre: m.nombre,
+      simbolo: m.simbolo,
+      decimales: Number(m.decimales ?? 2),
+      es_fabrica: ["VES", "USD", "EUR", "USDT"].includes(m.codigo),
+    }));
   }
+
   return obtenerMonedasLocales();
 }
 
-export async function obtenerMonedaBase(): Promise<string> {
+export async function obtenerMonedaBase(
+  generacionLibro?: number
+): Promise<string> {
   if (enTauri()) {
-    try {
-      const base = await invoke<any>("obtener_moneda_base");
-      if (typeof base === "string" && base) return base;
-      if (base && typeof base === "object") {
-        if (base.moneda_base) return base.moneda_base;
-        if (base.monedaBase) return base.monedaBase;
-      }
-    } catch {}
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    const base = await invoke<string>("obtener_moneda_base", {
+      generacionLibro,
+    });
+
+    if (typeof base !== "string" || !base.trim()) {
+      throw new Error("Respuesta inválida al consultar la moneda base.");
+    }
+
+    return base;
   }
+
   if (typeof window !== "undefined") {
     return (
       localStorage.getItem(STORAGE_KEY_MONEDA_BASE) ||
@@ -109,24 +125,40 @@ export async function obtenerMonedaBase(): Promise<string> {
       "USD"
     );
   }
+
   return "USD";
 }
 
-export async function cambiarMonedaBase(nuevoCodigo: string): Promise<string> {
+export async function cambiarMonedaBase(
+  nuevoCodigo: string,
+  generacionLibro?: number
+): Promise<string> {
   const codigoUpper = nuevoCodigo.toUpperCase().trim();
+
   if (enTauri()) {
-    try {
-      await invoke("cambiar_moneda_base", { nuevoCodigo: codigoUpper })
-        .catch(() => invoke("cambiar_moneda_base", { nuevo_codigo: codigoUpper }));
-    } catch {}
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await invoke("cambiar_moneda_base", {
+      nuevoCodigo: codigoUpper,
+      generacionLibro,
+    });
+
+    return codigoUpper;
   }
+
   if (typeof window !== "undefined") {
     localStorage.setItem(STORAGE_KEY_MONEDA_BASE, codigoUpper);
   }
+
   return codigoUpper;
 }
 
-export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<MonedaItem> {
+export async function crearMonedaPropia(
+  entrada: EntradaCrearMoneda,
+  generacionLibro?: number
+): Promise<MonedaItem> {
   const codigo = entrada.codigo.trim().toUpperCase();
   if (!/^[A-Z]{3,5}$/.test(codigo)) {
     throw new Error("El código debe tener entre 3 y 5 letras mayúsculas (A-Z).");
@@ -145,7 +177,7 @@ export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<Mo
     throw new Error("Los decimales permitidos deben ser un número entre 0 y 8.");
   }
 
-  const todas = await listarMonedas();
+  const todas = await listarMonedas(generacionLibro);
   if (todas.some(m => m.codigo === codigo)) {
     throw new Error(`Ya existe una moneda registrada con el código ${codigo}.`);
   }
@@ -159,25 +191,19 @@ export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<Mo
   };
 
   if (enTauri()) {
-    try {
-      await invoke("crear_moneda", {
-        entrada: {
-          codigo,
-          nombre: entrada.nombre.trim(),
-          simbolo: entrada.simbolo.trim(),
-          decimales,
-        },
-      })
-      .catch(() => invoke("crear_moneda", { entrada: nuevaMoneda }))
-      .catch(() => invoke("crear_moneda", {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await invoke("crear_moneda", {
+      entrada: {
         codigo,
         nombre: entrada.nombre.trim(),
         simbolo: entrada.simbolo.trim(),
         decimales,
-      }));
-    } catch {
-      guardarMonedaLocal(nuevaMoneda);
-    }
+      },
+      generacionLibro,
+    });
   } else {
     guardarMonedaLocal(nuevaMoneda);
   }
@@ -185,7 +211,10 @@ export async function crearMonedaPropia(entrada: EntradaCrearMoneda): Promise<Mo
   return nuevaMoneda;
 }
 
-export async function registrarTasa(entrada: EntradaRegistroTasa): Promise<TasaCambioItem> {
+export async function registrarTasa(
+  entrada: EntradaRegistroTasa,
+  generacionLibro?: number
+): Promise<TasaCambioItem> {
   const origen = entrada.origen.trim().toUpperCase();
   const destino = entrada.destino.trim().toUpperCase();
 
@@ -214,29 +243,20 @@ export async function registrarTasa(entrada: EntradaRegistroTasa): Promise<TasaC
   };
 
   if (enTauri()) {
-    try {
-      await invoke("registrar_tasa", {
-        entrada: {
-          origen,
-          destino,
-          valor: valorNum.toString(),
-          fecha_vigencia: entrada.fecha_vigencia,
-          fuente: nuevaTasa.fuente,
-        },
-      })
-      .catch(() => invoke("registrar_tasa", { entrada: nuevaTasa }))
-      .catch(() => invoke("registrar_tasa", {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
+    }
+
+    await invoke("registrar_tasa", {
+      entrada: {
         origen,
         destino,
         valor: valorNum.toString(),
         fecha_vigencia: entrada.fecha_vigencia,
         fuente: nuevaTasa.fuente,
-      }));
-    } catch {
-      const lista = obtenerTasasLocales();
-      lista.push(nuevaTasa);
-      guardarTasasLocales(lista);
-    }
+      },
+      generacionLibro,
+    });
   } else {
     const lista = obtenerTasasLocales();
     lista.push(nuevaTasa);
@@ -246,64 +266,91 @@ export async function registrarTasa(entrada: EntradaRegistroTasa): Promise<TasaC
   return nuevaTasa;
 }
 
-export async function eliminarTasa(idTasa: string): Promise<void> {
+export async function eliminarTasa(
+  idTasa: string,
+  generacionLibro?: number
+): Promise<void> {
   if (enTauri()) {
-    try {
-      await invoke("eliminar_tasa", { idTasa })
-        .catch(() => invoke("eliminar_tasa", { id_tasa: idTasa }));
-    } catch {
-      const lista = obtenerTasasLocales().filter(t => t.id !== idTasa);
-      guardarTasasLocales(lista);
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
-  } else {
-    const lista = obtenerTasasLocales().filter(t => t.id !== idTasa);
-    guardarTasasLocales(lista);
+
+    await invoke("eliminar_tasa", {
+      idTasa,
+      generacionLibro,
+    });
+
+    return;
   }
+
+  const lista = obtenerTasasLocales().filter(
+    (t) => t.id !== idTasa
+  );
+
+  guardarTasasLocales(lista);
 }
 
-export async function listarHistorialTasas(origen?: string, destino?: string): Promise<TasaCambioItem[]> {
+export async function listarHistorialTasas(
+  origen?: string,
+  destino?: string,
+  generacionLibro?: number
+): Promise<TasaCambioItem[]> {
   let tasas: TasaCambioItem[] = [];
-  if (enTauri()) {
-    try {
-      const res = await invoke<any>("listar_historial_tasas", {
-        entrada: { origen: origen || "", destino: destino || "" },
-      })
-      .catch(() => invoke<any>("listar_historial_tasas", { origen, destino }))
-      .catch(() => invoke<any>("listar_tasas"));
 
-      if (Array.isArray(res)) {
-        tasas = res.map((t: any) => ({
-          id: t.id,
-          origen: t.origen,
-          destino: t.destino,
-          valor: Number(t.valor),
-          fecha_vigencia: t.fecha_vigencia,
-          fuente: t.fuente || "Manual",
-          momento_registro: t.momento_registro,
-          eliminada: Boolean(t.eliminada),
-        }));
-      }
-    } catch {
-      tasas = obtenerTasasLocales();
+  if (enTauri()) {
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const res = await invoke<any[]>("listar_historial_tasas", {
+      entrada: {
+        origen: origen || "",
+        destino: destino || "",
+      },
+      generacionLibro,
+    });
+
+    if (!Array.isArray(res)) {
+      throw new Error("Respuesta inválida al consultar tasas.");
+    }
+
+    tasas = res.map((t: any) => ({
+      id: t.id,
+      origen: t.origen,
+      destino: t.destino,
+      valor: Number(t.valor),
+      fecha_vigencia: t.fecha_vigencia,
+      fuente: t.fuente || "Manual",
+      momento_registro: "",
+      eliminada: Boolean(t.eliminada),
+    }));
   } else {
+    // Versión web: mantener almacenamiento local.
     tasas = obtenerTasasLocales();
   }
 
-  // Filtrar tasas activas (no eliminadas) si el backend incluye tasas marcadas como eliminadas
-  tasas = tasas.filter(t => !t.eliminada);
+  tasas = tasas.filter((t) => !t.eliminada);
 
   if (origen && destino) {
-    tasas = tasas.filter(t => (t.origen === origen && t.destino === destino) || (t.origen === destino && t.destino === origen));
+    tasas = tasas.filter(
+      (t) =>
+        (t.origen === origen && t.destino === destino) ||
+        (t.origen === destino && t.destino === origen)
+    );
   } else if (origen) {
-    tasas = tasas.filter(t => t.origen === origen || t.destino === origen);
+    tasas = tasas.filter(
+      (t) => t.origen === origen || t.destino === origen
+    );
   }
 
   return tasas.sort((a, b) => {
     if (a.fecha_vigencia !== b.fecha_vigencia) {
       return b.fecha_vigencia.localeCompare(a.fecha_vigencia);
     }
-    return (b.momento_registro || "").localeCompare(a.momento_registro || "");
+
+    return (b.momento_registro || "").localeCompare(
+      a.momento_registro || ""
+    );
   });
 }
 
@@ -349,34 +396,50 @@ export function resolverTasaVigente(
   return null;
 }
 
-function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenPatrimonioData {
+// Normaliza exclusivamente la presentación. Los importes originales y cálculos
+// permanecen intactos en Rust/SQLite. Redondea a la precisión de visualización
+// con aritmética decimal entera para evitar errores de punto flotante.
+function formatearDecimalPatrimonio(
+  valor: string,
+  moneda: string,
+  decimales: number
+): string {
+  const limpio = valor.trim();
+  if (!/^-?[0-9]+([.][0-9]+)?$/.test(limpio)) {
+    throw new Error("Importe decimal inválido en patrimonio.");
+  }
+  if (!Number.isInteger(decimales) || decimales < 0 || decimales > 8) {
+    throw new Error("Precisión de moneda inválida.");
+  }
+  const negativo = limpio.startsWith("-");
+  const absoluto = negativo ? limpio.slice(1) : limpio;
+  const [entero, fraccion = ""] = absoluto.split(".");
+  const retenida = fraccion.slice(0, decimales).padEnd(decimales, "0");
+  const sobrante = fraccion.slice(decimales);
+  const escala = 10n ** BigInt(decimales);
+  let unidades = BigInt(entero) * escala + BigInt(retenida || "0");
+  if (sobrante.length > 0 && sobrante[0] >= "5") unidades += 1n;
+  const redondeadoEntero = (unidades / escala).toString();
+  const redondeadoFraccion = decimales > 0
+    ? "." + (unidades % escala).toString().padStart(decimales, "0")
+    : "";
+  const texto = (negativo && unidades !== 0n ? "-" : "") +
+    redondeadoEntero + redondeadoFraccion;
+  return formatearMontoDecimal(texto, moneda, decimales);
+}
+
+function adaptarResumenPatrimonioRust(
+  res: any,
+  fechaConsulta: string,
+  monedas: MonedaItem[]
+): ResumenPatrimonioData {
   const monedaBase = res.moneda_base || res.monedaBase || "USD";
+  const decimalesBase = Number(res.decimales_base ?? res.decimalesBase ?? 2);
   const totalRaw = res.total_consolidado ?? res.totalConsolidado;
   let totalNum: number | null = null;
   if (totalRaw !== undefined && totalRaw !== null) {
     totalNum = typeof totalRaw === "object" ? Number(totalRaw.cantidad ?? 0) : Number(totalRaw);
   }
-
-  const cuentasAdaptadas: CuentaPatrimonioItem[] = (res.cuentas || []).map((c: any) => {
-    const saldoOrig = Number(c.saldo_original ?? c.saldoOriginal ?? c.saldo ?? 0);
-    const monOrig = c.moneda_original || c.monedaOriginal || c.moneda;
-    const saldoConv = c.saldo_convertido !== undefined && c.saldo_convertido !== null ? Number(c.saldo_convertido) : null;
-    return {
-      id: c.id,
-      nombre: c.nombre,
-      tipo: c.tipo,
-      moneda_original: monOrig,
-      simbolo_original: c.simbolo_original || c.simboloOriginal || (monOrig === "VES" ? "Bs." : monOrig === "USD" ? "$" : monOrig === "EUR" ? "€" : monOrig),
-      saldo_original: saldoOrig,
-      saldo_original_formateado: c.saldo_original_formateado || c.saldoOriginalFormateado || formatearMonto(saldoOrig, monOrig),
-      tasa_aplicada: c.tasa_aplicada !== undefined && c.tasa_aplicada !== null ? Number(c.tasa_aplicada) : null,
-      tasa_texto: c.tasa_texto || c.tasaTexto || (c.tasa_aplicada ? String(c.tasa_aplicada) : "Sin tasa"),
-      saldo_convertido: saldoConv,
-      saldo_convertido_formateado: c.saldo_convertido_formateado || (saldoConv !== null ? formatearMonto(saldoConv, monedaBase) : null),
-      fecha_tasa_vigente: c.fecha_tasa_vigente || c.fechaTasaVigente || null,
-      es_tasa_inversa: Boolean(c.es_tasa_inversa ?? c.esTasaInversa),
-    };
-  });
 
   const tasasUsadas = (res.tasas_usadas || res.tasasUsadas || []).map((t: any) => ({
     moneda_origen: t.moneda_origen || t.monedaOrigen,
@@ -388,68 +451,110 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
     inversa: Boolean(t.inversa),
   }));
 
-  const subtotalesAdaptados: SubtotalPatrimonio[] = (res.subtotales || []).map((s: any) => {
-    const subtotalMonto = Number(s.subtotal ?? s.total ?? 0);
-    const esBase = s.moneda === monedaBase;
-    const cuentasMoneda = cuentasAdaptadas.filter((c) => c.moneda_original === s.moneda);
-    const cantidadCuentas = cuentasMoneda.length > 0 ? cuentasMoneda.length : Number(s.cantidad_cuentas ?? s.cantidadCuentas ?? 1);
+  const cuentasAdaptadas: CuentaPatrimonioItem[] = (res.cuentas || []).map((c: any) => {
+    const saldoOrig = Number(c.saldo_original ?? c.saldoOriginal ?? c.saldo ?? 0);
+    const monOrig = c.moneda_original || c.monedaOriginal || c.moneda;
 
-    let subtotalConvertido: number | null = null;
-    let tasaVigente: number | null = null;
+    const tasaUsada = tasasUsadas.find(
+      (t: any) =>
+        ((t.moneda_origen === monOrig &&
+          t.moneda_destino === monedaBase &&
+          !t.inversa) ||
+          (t.moneda_origen === monedaBase &&
+            t.moneda_destino === monOrig &&
+            t.inversa)) &&
+        Number(t.valor) === Number(c.tasa_aplicada)
+    );
 
-    if (esBase) {
-      subtotalConvertido = subtotalMonto;
-      tasaVigente = 1.0;
-    } else if (s.subtotal_convertido !== undefined && s.subtotal_convertido !== null) {
-      subtotalConvertido = Number(s.subtotal_convertido);
-    } else if (cuentasMoneda.length > 0 && cuentasMoneda.every((c) => c.saldo_convertido !== null)) {
-      subtotalConvertido = cuentasMoneda.reduce((acc, c) => acc + (c.saldo_convertido ?? 0), 0);
-      tasaVigente = cuentasMoneda[0]?.tasa_aplicada ?? null;
-    } else {
-      const tasaUsada = tasasUsadas.find(
-        (t: any) =>
-          (t.moneda_origen === s.moneda && t.moneda_destino === monedaBase) ||
-          (t.moneda_destino === s.moneda && t.moneda_origen === monedaBase)
-      );
-      if (tasaUsada) {
-        const val = Number(tasaUsada.valor);
-        if (val > 0) {
-          subtotalConvertido = tasaUsada.inversa ? subtotalMonto / val : subtotalMonto * val;
-          tasaVigente = val;
-        }
-      }
-    }
-
-    const subtotalConvertidoFormateado =
-      s.subtotal_convertido_formateado ||
-      s.subtotalConvertidoFormateado ||
-      (subtotalConvertido !== null ? formatearMonto(subtotalConvertido, monedaBase) : null);
-
+    const decimalesOriginales = monedas.find((m) => m.codigo === monOrig)?.decimales ?? 2;
+    const saldoConv = c.saldo_convertido !== undefined && c.saldo_convertido !== null ? Number(c.saldo_convertido) : null;
     return {
-      moneda: s.moneda,
-      simbolo: s.simbolo || (s.moneda === "VES" ? "Bs." : s.moneda === "USD" ? "$" : s.moneda === "EUR" ? "€" : s.moneda),
-      nombre: s.nombre || s.moneda,
-      subtotal: subtotalMonto,
-      subtotal_formateado: s.subtotal_formateado || s.subtotalFormateado || formatearMonto(subtotalMonto, s.moneda),
-      cantidad_cuentas: cantidadCuentas,
-      tasa_vigente: s.tasa_vigente ?? tasaVigente,
-      subtotal_convertido: subtotalConvertido,
-      subtotal_convertido_formateado: subtotalConvertidoFormateado,
+      id: c.id,
+      nombre: c.nombre,
+      tipo: c.tipo,
+      moneda_original: monOrig,
+      simbolo_original: c.simbolo_original || c.simboloOriginal || (monOrig === "VES" ? "Bs." : monOrig === "USD" ? "$" : monOrig === "EUR" ? "€" : monOrig),
+      saldo_original: saldoOrig,
+      saldo_original_formateado: typeof c.saldo_original === "string"
+          ? formatearDecimalPatrimonio(c.saldo_original, monOrig, decimalesOriginales)
+          : formatearMonto(saldoOrig, monOrig, decimalesOriginales),
+      tasa_aplicada: c.tasa_aplicada !== undefined && c.tasa_aplicada !== null ? Number(c.tasa_aplicada) : null,
+      tasa_texto: tasaUsada
+        ? tasaUsada.inversa
+          ? `${tasaUsada.valor} (inversa de ${tasaUsada.valor_registrado})`
+          : tasaUsada.valor
+        : monOrig === monedaBase
+          ? "1 (Moneda base)"
+          : c.tasa_aplicada !== null && c.tasa_aplicada !== undefined
+            ? String(c.tasa_aplicada)
+            : "Sin tasa",
+      saldo_convertido: saldoConv,
+      saldo_convertido_formateado: typeof c.saldo_convertido_formateado === "string"
+          ? formatearDecimalPatrimonio(c.saldo_convertido_formateado, monedaBase, decimalesBase)
+          : saldoConv !== null ? formatearMonto(saldoConv, monedaBase, decimalesBase) : null,
+      fecha_tasa_vigente: tasaUsada?.fecha_vigencia ?? null,
+      es_tasa_inversa: tasaUsada?.inversa ?? false,
     };
   });
+
+  const subtotalesAdaptados: SubtotalPatrimonio[] =
+    (res.subtotales || []).map((s: any) => {
+      const subtotalMonto = Number(s.total);
+      const moneda = s.moneda;
+    
+      const cuentasMoneda = cuentasAdaptadas.filter(
+        (c) => c.moneda_original === moneda
+      );
+    
+      const decimalesOriginales =
+        monedas.find((m) => m.codigo === moneda)?.decimales ?? 2;
+    
+      const subtotalFormateado = formatearDecimalPatrimonio(
+        s.total,
+        moneda,
+        decimalesOriginales
+      );
+    
+      const subtotalConvertidoFormateado =
+        typeof s.subtotal_convertido_formateado === "string"
+          ? formatearDecimalPatrimonio(
+              s.subtotal_convertido_formateado,
+              monedaBase,
+              decimalesBase
+            )
+          : null;
+          
+      return {
+        moneda,
+        simbolo: monedas.find((m) => m.codigo === moneda)?.simbolo
+          ?? (moneda === "VES" ? "Bs." : moneda === "USD" ? "$" : moneda),
+        nombre: monedas.find((m) => m.codigo === moneda)?.nombre ?? moneda,
+        subtotal: subtotalMonto,
+        subtotal_formateado: subtotalFormateado,
+        cantidad_cuentas: cuentasMoneda.length,
+        tasa_vigente: cuentasMoneda.find(
+          (c) => c.tasa_aplicada !== null
+        )?.tasa_aplicada ?? null,
+        subtotal_convertido_formateado: subtotalConvertidoFormateado,
+      };
+    });
 
   return {
     fecha_consulta: res.fecha_consulta || res.fechaConsulta || fechaConsulta,
     moneda_base: monedaBase,
     simbolo_base: res.simbolo_base || res.simboloBase || (monedaBase === "VES" ? "Bs." : monedaBase === "EUR" ? "€" : "$"),
-    decimales_base: Number(res.decimales_base ?? res.decimalesBase ?? 2),
+    decimales_base: decimalesBase,
     cuentas: cuentasAdaptadas,
     subtotales: subtotalesAdaptados,
     total_consolidado: totalNum,
     total_consolidado_formateado:
-      res.total_consolidado_formateado ||
-      res.totalConsolidadoFormateado ||
-      (totalNum !== null ? formatearMonto(totalNum, monedaBase) : null),
+      typeof totalRaw === "string"
+        ? formatearDecimalPatrimonio(
+            totalRaw,
+            monedaBase,
+            decimalesBase
+          )
+        : totalNum !== null ? formatearMonto(totalNum, monedaBase, decimalesBase) : null,
     tasa_faltante: res.tasa_faltante || res.tasaFaltante || null,
     tasas_usadas: tasasUsadas,
   };
@@ -457,28 +562,32 @@ function adaptarResumenPatrimonioRust(res: any, fechaConsulta: string): ResumenP
 
 export async function consultarPatrimonio(
   fechaConsulta: string = obtenerFechaHoyISO(),
-  cuentasEntrada?: Array<{ id: string; nombre: string; tipo: string; moneda: string; saldo: number }>
+  cuentasEntrada?: Array<{ id: string; nombre: string; tipo: string; moneda: string; saldo: number }>,
+  generacionLibro?: number
 ): Promise<ResumenPatrimonioData> {
   // 1. Enfoque Primario Arquitectónico: La Interfaz de Usuario delega al Backend (Tauri / Rust)
   // El cálculo de patrimonio, invariantes y tasas vigentes le corresponde al Dominio y Aplicación en Rust.
   if (enTauri()) {
-    try {
-      const resRust = await invoke<any>("consultar_patrimonio", {
-        fecha_consulta: fechaConsulta,
-        fechaConsulta: fechaConsulta,
-      }).catch(() => invoke<any>("consultar_patrimonio", {
-        fechaConsulta,
-      })).catch(() => invoke<any>("consultar_patrimonio", {
-        fecha_consulta: fechaConsulta,
-      }));
-      if (resRust && (resRust.cuentas || resRust.subtotales)) {
-        return adaptarResumenPatrimonioRust(resRust, fechaConsulta);
-      }
-    } catch (e) {
-      console.error("Error en invoke('consultar_patrimonio'):", e);
-      // Si el comando Tauri aún no está compilado en la rama local (compañeros trabajando en paralelo),
-      // se utiliza el adaptador visual de previsualización sin bloquear la interfaz.
+    if (generacionLibro === undefined) {
+      throw new Error("El libro todavía no está preparado.");
     }
+
+    const resRust = await invoke<any>("consultar_patrimonio", {
+      fechaConsulta,
+      generacionLibro,
+    });
+
+    if (
+      !resRust ||
+      !Array.isArray(resRust.cuentas) ||
+      !Array.isArray(resRust.subtotales)
+    ) {
+      throw new Error("Respuesta inválida al consultar el patrimonio.");
+    }
+
+    const monedas = await listarMonedas(generacionLibro);
+
+    return adaptarResumenPatrimonioRust(resRust, fechaConsulta, monedas);
   }
 
   // 2. Adaptador de desarrollo visual (Mock frontend solo para previsualización en navegador web)
@@ -612,7 +721,6 @@ export async function consultarPatrimonio(
       subtotal_formateado: formatearMonto(item.total, mon),
       cantidad_cuentas: item.cantidad,
       tasa_vigente: resTasa ? resTasa.tasa : null,
-      subtotal_convertido: subConv,
       subtotal_convertido_formateado: subConv !== null ? formatearMonto(subConv, monedaBase) : null,
     };
   });

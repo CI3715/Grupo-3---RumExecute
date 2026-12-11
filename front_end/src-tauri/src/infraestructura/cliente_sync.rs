@@ -4,8 +4,7 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 
-use super::cliente_auth::{borrar_token_keyring, obtener_token_keyring};
-use super::configuracion::obtener_url_base_backend;
+use super::config_api::{cliente_http, construir_url_endpoint};
 use super::sqlite_repo::{EventoServidorRecibido, OperacionGastoOffline};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,12 +14,12 @@ pub struct RespuestaCambiosBackend {
     pub quedan_mas: bool,
 }
 
-pub async fn peticion_obtener_cambios(desde: i64) -> Result<RespuestaCambiosBackend, String> {
-    let token = obtener_token_keyring()?
-        .ok_or_else(|| "Tu sesión venció, inicia sesión de nuevo.".to_string())?;
-
-    let client = reqwest::Client::new();
-    let url = format!("{}/cambios?desde={}", obtener_url_base_backend(), desde);
+pub async fn peticion_obtener_cambios(
+    desde: i64,
+    token: &str,
+) -> Result<RespuestaCambiosBackend, String> {
+    let client = cliente_http(20);
+    let url = construir_url_endpoint(&format!("/cambios?desde={desde}"));
 
     let resp = client
         .get(&url)
@@ -36,7 +35,6 @@ pub async fn peticion_obtener_cambios(desde: i64) -> Result<RespuestaCambiosBack
             .map_err(|e| format!("Error deserializando cambios del servidor: {e}"))
     } else {
         if status.as_u16() == 401 {
-            let _ = borrar_token_keyring();
             return Err("Tu sesión venció, inicia sesión de nuevo.".to_string());
         }
         let error_body = resp.text().await.unwrap_or_default();
@@ -46,12 +44,10 @@ pub async fn peticion_obtener_cambios(desde: i64) -> Result<RespuestaCambiosBack
 
 pub async fn peticion_enviar_gasto_offline(
     operacion: &OperacionGastoOffline,
+    token: &str,
 ) -> Result<serde_json::Value, String> {
-    let token = obtener_token_keyring()?
-        .ok_or_else(|| "Tu sesión venció, inicia sesión de nuevo.".to_string())?;
-
-    let client = reqwest::Client::new();
-    let url = format!("{}/grupos/{}/gastos", obtener_url_base_backend(), operacion.grupo_id);
+    let client = cliente_http(20);
+    let url = construir_url_endpoint(&format!("/grupos/{}/gastos", operacion.grupo_id));
 
     let mut headers = HeaderMap::new();
     if let Ok(val) = HeaderValue::from_str(&operacion.idempotency_key) {
@@ -91,7 +87,6 @@ pub async fn peticion_enviar_gasto_offline(
             .map_err(|e| format!("Error deserializando respuesta: {e}"))
     } else {
         if status.as_u16() == 401 {
-            let _ = borrar_token_keyring();
             return Err("Tu sesión venció, inicia sesión de nuevo.".to_string());
         }
         let error_body = resp.text().await.unwrap_or_default();

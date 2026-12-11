@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Tarjeta, Boton, BannerAviso } from "../../components/ui";
+import { Tarjeta, Boton, BannerAviso, EstadoVacio } from "../../components/ui";
 import {
   GraficaBarrasHorizontales,
   GraficaLineaEvolucion,
@@ -42,33 +42,56 @@ export default function PanelGraficasPatrimonio({
   const [mesFin, setMesFin] = useState(rangoInicial.mesFin);
   const [cuentaFiltroId, setCuentaFiltroId] = useState("");
   const [evolucion, setEvolucion] = useState<EvolucionPatrimonioResultado | null>(null);
+  const [cargando, setCargando] = useState(true);
   const [mostrarTabla, setMostrarTabla] = useState(false);
   const [errorConsulta, setErrorConsulta] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelado = false;
-    setErrorConsulta(null);
-    setEvolucion(null);
-    consultarEvolucionPatrimonio({
-      mesInicio,
-      mesFin,
-      idCuentaFiltro: cuentaFiltroId || undefined,
-      monedaBase,
-      cuentas,
-      saldosIniciales,
-      movimientosPorCuenta,
-      tasas,
-    })
-      .then((res) => {
-        if (!cancelado) setEvolucion(res);
-      })
-      .catch((error: unknown) => {
+
+    const consultar = async () => {
+      setErrorConsulta(null);
+      setEvolucion(null);
+
+      if (!mesInicio || !mesFin) {
+        setCargando(false);
+        setErrorConsulta("Debes seleccionar un mes inicial y uno final.");
+        return;
+      }
+
+      if (mesInicio > mesFin) {
+        setCargando(false);
+        setErrorConsulta("El mes inicial no puede ser posterior al mes final.");
+        return;
+      }
+
+      setCargando(true);
+      try {
+        const resultado = await consultarEvolucionPatrimonio({
+          mesInicio,
+          mesFin,
+          idCuentaFiltro: cuentaFiltroId || undefined,
+          monedaBase,
+          cuentas,
+          saldosIniciales,
+          movimientosPorCuenta,
+          tasas,
+        });
+        if (!cancelado) setEvolucion(resultado);
+      } catch (error: unknown) {
         if (!cancelado) {
           setErrorConsulta(
-            error instanceof Error ? error.message : "No se pudo consultar la evolución del patrimonio."
+            error instanceof Error
+              ? error.message
+              : "No se pudo consultar la evolución del patrimonio."
           );
         }
-      });
+      } finally {
+        if (!cancelado) setCargando(false);
+      }
+    };
+
+    void consultar();
     return () => {
       cancelado = true;
     };
@@ -84,8 +107,8 @@ export default function PanelGraficasPatrimonio({
         moneda: evolucion.moneda_base,
         tasaFaltanteTexto: cuenta.tasas_faltantes.length
           ? cuenta.tasas_faltantes
-              .map((falta) => `${falta.moneda_origen} → ${falta.moneda_destino} (${falta.fecha})`)
-              .join(", ")
+            .map((falta) => `${falta.moneda_origen} → ${falta.moneda_destino} (${falta.fecha})`)
+            .join(", ")
           : null,
       }));
     }
@@ -98,8 +121,8 @@ export default function PanelGraficasPatrimonio({
         moneda: evolucion.moneda_base,
         tasaFaltanteTexto: moneda.tasas_faltantes.length
           ? moneda.tasas_faltantes
-              .map((falta) => `${falta.moneda_origen} → ${falta.moneda_destino} (${falta.fecha})`)
-              .join(", ")
+            .map((falta) => `${falta.moneda_origen} → ${falta.moneda_destino} (${falta.fecha})`)
+            .join(", ")
           : null,
       }));
     }
@@ -139,7 +162,7 @@ export default function PanelGraficasPatrimonio({
       moneda: monedaBase,
       tasaFaltanteTexto: info.faltante ? `Falta tasa ${mon} → ${monedaBase}` : null,
     }));
-  }, [patrimonioData, modoComposicion, monedaBase]);
+  }, [evolucion, patrimonioData, modoComposicion, monedaBase]);
 
   const puntos = evolucion?.puntos || [];
 
@@ -240,9 +263,26 @@ export default function PanelGraficasPatrimonio({
           </div>
         </div>
 
-        <GraficaLineaEvolucion puntos={puntos} monedaBase={monedaBase} />
+        {cargando ? (
+          <EstadoVacio
+            mensaje="Calculando evolución del patrimonio..."
+            submensaje="Estamos consultando los valores del período seleccionado."
+          />
+        ) : errorConsulta ? (
+          <EstadoVacio
+            mensaje="No se pudo mostrar la evolución."
+            submensaje="Revisa el rango seleccionado o vuelve a intentarlo."
+          />
+        ) : puntos.length === 0 ? (
+          <EstadoVacio
+            mensaje="No hay datos de patrimonio para este período."
+            submensaje="Prueba con otro rango de meses o selecciona otra cuenta."
+          />
+        ) : (
+          <GraficaLineaEvolucion puntos={puntos} monedaBase={monedaBase} />
+        )}
 
-        {mostrarTabla && puntos.length > 0 && (
+        {mostrarTabla && !cargando && puntos.length > 0 && (
           <div style={{ overflowX: "auto", marginTop: "6px" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px" }}>
               <thead>

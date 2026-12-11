@@ -4,7 +4,7 @@
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 
-use super::configuracion::obtener_url_base_backend;
+use super::config_api::{cliente_http, construir_url_endpoint};
 
 const SERVICIO_KEYRING: &str = "cuentas_claras_app";
 const USUARIO_KEYRING: &str = "session_token";
@@ -55,7 +55,15 @@ pub fn obtener_token_keyring() -> Result<Option<String>, String> {
     let entry = Entry::new(SERVICIO_KEYRING, USUARIO_KEYRING)
         .map_err(|e| format!("Error inicializando keyring: {e}"))?;
     match entry.get_password() {
-        Ok(token) => Ok(Some(token)),
+        Ok(token) => {
+            let limpio = token.trim().to_string();
+            if limpio.is_empty() {
+                let _ = entry.delete_credential();
+                Ok(None)
+            } else {
+                Ok(Some(limpio))
+            }
+        }
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(format!("Error leyendo token de keyring: {e}")),
     }
@@ -73,8 +81,8 @@ pub fn borrar_token_keyring() -> Result<(), String> {
 // --- Peticiones HTTP a Backend (Reqwest) ---
 
 pub async fn peticion_registro(entrada: EntradaRegistro) -> Result<DatosUsuario, String> {
-    let client = reqwest::Client::new();
-    let url = format!("{}/usuarios", obtener_url_base_backend());
+    let client = cliente_http(45);
+    let url = construir_url_endpoint("/usuarios");
 
     let resp = client
         .post(&url)
@@ -95,8 +103,8 @@ pub async fn peticion_registro(entrada: EntradaRegistro) -> Result<DatosUsuario,
 }
 
 pub async fn peticion_login(entrada: EntradaLogin) -> Result<RespuestaSesion, String> {
-    let client = reqwest::Client::new();
-    let url = format!("{}/sesiones", obtener_url_base_backend());
+    let client = cliente_http(45);
+    let url = construir_url_endpoint("/sesiones");
 
     let resp = client
         .post(&url)
@@ -112,9 +120,6 @@ pub async fn peticion_login(entrada: EntradaLogin) -> Result<RespuestaSesion, St
             .await
             .map_err(|e| format!("Error deserializando respuesta de sesión: {e}"))?;
         
-        // Guardar token en el almacén seguro del SO
-        let _ = guardar_token_keyring(&sesion.access_token);
-        
         Ok(sesion)
     } else {
         let error_body = resp.text().await.unwrap_or_default();
@@ -123,8 +128,8 @@ pub async fn peticion_login(entrada: EntradaLogin) -> Result<RespuestaSesion, St
 }
 
 pub async fn peticion_perfil_propio(token: &str) -> Result<DatosUsuario, String> {
-    let client = reqwest::Client::new();
-    let url = format!("{}/usuarios/yo", obtener_url_base_backend());
+    let client = cliente_http(45);
+    let url = construir_url_endpoint("/usuarios/yo");
 
     let resp = client
         .get(&url)

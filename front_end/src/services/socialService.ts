@@ -1,4 +1,6 @@
-import { BACKEND_URL } from "../config/backend";
+import { invoke } from "./tauriInvoke";
+import { obtenerContextoLibroActivo } from "./contextoLibroActivo";
+import { obtenerUrlBaseApi } from "./configApi";
 
 export interface UsuarioPublico {
   nombre_usuario: string;
@@ -69,9 +71,25 @@ export interface EntradaRegistrarGastoGrupo {
   participantes: string[];
   valores?: Record<string, number>;
 }
+const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
-function headersAuth(): Record<string, string> {
-  const token = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_TOKEN) : null;
+async function headersAuth(): Promise<Record<string, string>> {
+  const esTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  let token: string | null;
+  if (esTauri) {
+    const libro = obtenerContextoLibroActivo();
+    if (!libro || libro.usuario_id === null) {
+      throw new Error("No hay una sesión autenticada preparada.");
+    }
+    token = await invoke<string | null>("obtener_token_sesion", {
+      generacionLibro: libro.generacion,
+    });
+    if (obtenerContextoLibroActivo()?.generacion !== libro.generacion) {
+      throw new Error("La sesión cambió durante la operación.");
+    }
+  } else {
+    token = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_TOKEN) : null;
+  }
   return {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -90,19 +108,19 @@ async function procesarRespuesta<T>(res: Response, mensajeDefault: string): Prom
 export async function buscarUsuarioExacto(username: string): Promise<UsuarioPublico> {
   const limpio = username.trim().toLowerCase().replace(/^@/, "");
   const res = await fetch(`${BACKEND_URL}/usuarios?usuario=${encodeURIComponent(limpio)}`, {
-    headers: headersAuth(),
+    headers: await headersAuth(),
   });
   return procesarRespuesta<UsuarioPublico>(res, "Usuario no encontrado.");
 }
 export async function listarAmistades(): Promise<ListadoAmistades> {
-  const res = await fetch(`${BACKEND_URL}/amistades`, { headers: headersAuth() });
+  const res = await fetch(`${BACKEND_URL}/amistades`, { headers: await headersAuth() });
   return procesarRespuesta<ListadoAmistades>(res, "No se pudieron obtener las amistades.");
 }
 export async function enviarInvitacionAmistad(nombreUsuario: string): Promise<void> {
   const limpio = nombreUsuario.trim().toLowerCase().replace(/^@/, "");
   const res = await fetch(`${BACKEND_URL}/amistades`, {
     method: "POST",
-    headers: headersAuth(),
+    headers: await headersAuth(),
     body: JSON.stringify({ nombre_usuario: limpio }),
   });
   await procesarRespuesta(res, "No se pudo enviar la invitación de amistad.");
@@ -110,7 +128,7 @@ export async function enviarInvitacionAmistad(nombreUsuario: string): Promise<vo
 export async function responderInvitacionAmistad(amistadId: string, aceptar: boolean): Promise<void> {
   const res = await fetch(`${BACKEND_URL}/amistades/${amistadId}/respuesta`, {
     method: "POST",
-    headers: headersAuth(),
+    headers: await headersAuth(),
     body: JSON.stringify({ aceptar }),
   });
   await procesarRespuesta(res, "No se pudo procesar la solicitud de amistad.");
@@ -118,12 +136,12 @@ export async function responderInvitacionAmistad(amistadId: string, aceptar: boo
 export async function eliminarAmistad(amistadId: string): Promise<void> {
   const res = await fetch(`${BACKEND_URL}/amistades/${amistadId}`, {
     method: "DELETE",
-    headers: headersAuth(),
+    headers: await headersAuth(),
   });
   await procesarRespuesta(res, "No se pudo eliminar la amistad.");
 }
 export async function listarGrupos(): Promise<ListadoGrupos> {
-  const res = await fetch(`${BACKEND_URL}/grupos`, { headers: headersAuth() });
+  const res = await fetch(`${BACKEND_URL}/grupos`, { headers: await headersAuth() });
   return procesarRespuesta<ListadoGrupos>(res, "No se pudieron cargar los grupos.");
 }
 export async function crearGrupo(entrada: {
@@ -133,7 +151,7 @@ export async function crearGrupo(entrada: {
 }): Promise<GrupoResumen> {
   const res = await fetch(`${BACKEND_URL}/grupos`, {
     method: "POST",
-    headers: headersAuth(),
+    headers: await headersAuth(),
     body: JSON.stringify(entrada),
   });
   return procesarRespuesta<GrupoResumen>(res, "Error al crear el grupo.");
@@ -142,7 +160,7 @@ export async function invitarMiembroGrupo(grupoId: string, nombreUsuario: string
   const limpio = nombreUsuario.trim().toLowerCase().replace(/^@/, "");
   const res = await fetch(`${BACKEND_URL}/grupos/${grupoId}/miembros`, {
     method: "POST",
-    headers: headersAuth(),
+    headers: await headersAuth(),
     body: JSON.stringify({ nombre_usuario: limpio }),
   });
   await procesarRespuesta(res, "No se pudo invitar al usuario al grupo.");
@@ -150,13 +168,13 @@ export async function invitarMiembroGrupo(grupoId: string, nombreUsuario: string
 export async function responderInvitacionGrupo(grupoId: string, aceptar: boolean): Promise<void> {
   const res = await fetch(`${BACKEND_URL}/grupos/${grupoId}/miembros/yo/respuesta`, {
     method: "POST",
-    headers: headersAuth(),
+    headers: await headersAuth(),
     body: JSON.stringify({ aceptar }),
   });
   await procesarRespuesta(res, "No se pudo responder la invitación al grupo.");
 }
 export async function obtenerDetalleGrupo(grupoId: string): Promise<DetalleGrupo> {
-  const res = await fetch(`${BACKEND_URL}/grupos/${grupoId}`, { headers: headersAuth() });
+  const res = await fetch(`${BACKEND_URL}/grupos/${grupoId}`, { headers: await headersAuth() });
   return procesarRespuesta<DetalleGrupo>(res, "Grupo no encontrado.");
 }
 export async function registrarGastoCompartido(
@@ -164,7 +182,7 @@ export async function registrarGastoCompartido(
   entrada: EntradaRegistrarGastoGrupo,
   idempotencyKey?: string
 ): Promise<GastoGrupoItem> {
-  const headers = headersAuth();
+  const headers = await headersAuth();
   if (idempotencyKey) {
     headers["Idempotency-Key"] = idempotencyKey;
   }

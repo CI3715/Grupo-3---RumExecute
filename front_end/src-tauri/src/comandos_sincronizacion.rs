@@ -22,6 +22,7 @@ use crate::infraestructura::sistema::{GeneradorIdUuid, RelojSistema};
 use crate::infraestructura::sqlite_repo::{
     DestinoSincronizacion, RepositorioLibroSqlite, TipoDestinoSincronizacion,
 };
+use crate::infraestructura::gestor_libros::EstadoLibros;
 use crate::infraestructura::transporte_carpeta::TransporteCarpeta;
 use crate::infraestructura::transporte_git::TransporteGit;
 
@@ -54,14 +55,20 @@ pub async fn exportar_copia_seguridad(
     ruta: String,
     frase_paso: Option<String>,
     confirmacion_frase_paso: Option<String>,
+    generacion_libro: u64,
 ) -> Result<ResultadoExportacionDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Mutex<RepositorioLibroSqlite>>();
-        let repositorio = state
+        let state = app.state::<Mutex<EstadoLibros>>();
+        let estado = state
             .lock()
-            .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+            .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+        estado.verificar_generacion(generacion_libro)?;
+
+        let repositorio = estado.repositorio()?;
+
         let salida = exportar_libro(
-            &*repositorio,
+            repositorio,
             &RelojSistema,
             &SerializadorTextoLibro,
             &CifradorArgon2XChaCha20,
@@ -71,6 +78,7 @@ pub async fn exportar_copia_seguridad(
             },
         )
         .map_err(error_exportacion)?;
+
         escribir_archivo_atomico(Path::new(&ruta), &salida.contenido)?;
         Ok(ResultadoExportacionDto {
             cantidad_eventos: salida.cantidad_eventos,
@@ -78,7 +86,7 @@ pub async fn exportar_copia_seguridad(
         })
     })
     .await
-    .map_err(|_| "No se pudo exportar la copia de seguridad.".to_string())?
+    .map_err(|e| format!("Error ejecutando la tarea de exportación: {e}"))?
 }
 
 #[tauri::command]
@@ -86,16 +94,22 @@ pub async fn importar_copia_seguridad(
     app: AppHandle,
     ruta: String,
     frase_paso: Option<String>,
+    generacion_libro: u64,
 ) -> Result<ResultadoImportacionDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let contenido = fs::read(&ruta)
             .map_err(|_| "No se pudo leer el archivo de copia de seguridad.".to_string())?;
-        let state = app.state::<Mutex<RepositorioLibroSqlite>>();
-        let mut repositorio = state
+        let state = app.state::<Mutex<EstadoLibros>>();
+        let mut estado = state
             .lock()
-            .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+            .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+        estado.verificar_generacion(generacion_libro)?;
+
+        let repositorio = estado.repositorio_mut()?;
+
         let resultado = importar_copia(
-            &mut *repositorio,
+            repositorio,
             &SerializadorTextoLibro,
             &CifradorArgon2XChaCha20,
             &contenido,
@@ -105,16 +119,22 @@ pub async fn importar_copia_seguridad(
         Ok(resultado.into())
     })
     .await
-    .map_err(|_| "Frase de paso incorrecta o archivo dañado.".to_string())?
+    .map_err(|e| format!("Error ejecutando la tarea de importación: {e}"))?
 }
 
 #[tauri::command]
 pub fn obtener_configuracion_sincronizacion(
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<crate::infraestructura::sqlite_repo::EstadoSincronizacionPersonal, String> {
-    let repositorio = repositorio
+    let estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
+    let repositorio = estado.repositorio()?;
+
     repositorio
         .estado_sincronizacion_personal()
         .map_err(|_| "No se pudo leer la configuración de sincronización.".to_string())
@@ -124,7 +144,8 @@ pub fn obtener_configuracion_sincronizacion(
 pub fn configurar_destino_sincronizacion(
     tipo: Option<String>,
     ubicacion: Option<String>,
-    repositorio: State<'_, Mutex<RepositorioLibroSqlite>>,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
 ) -> Result<(), String> {
     let destino = match (tipo, ubicacion) {
         (None, None) => None,
@@ -144,7 +165,7 @@ pub fn configurar_destino_sincronizacion(
                 "git" => {
                     if !remoto_git_valido(&ubicacion) {
                         return Err(
-                            "Usa una URL Git HTTPS válida sin usuario ni token en la URL."
+                            "Usa una dirección Git SSH de GitHub válida o una URL HTTPS sin credenciales."
                                 .to_string(),
                         );
                     }
@@ -157,30 +178,67 @@ pub fn configurar_destino_sincronizacion(
         _ => return Err("Tipo y ubicación deben configurarse o borrarse juntos.".to_string()),
     };
 
-    let mut repositorio = repositorio
+    let mut estado = repositorio
         .lock()
         .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
+    let repositorio = estado.repositorio_mut()?;
+
     repositorio
         .configurar_destino_sincronizacion(destino.as_ref())
         .map_err(|_| "No se pudo guardar la configuración de sincronización.".to_string())
 }
 
 #[tauri::command]
-pub fn guardar_frase_paso_sincronizacion(frase_paso: String) -> Result<(), String> {
+pub fn guardar_frase_paso_sincronizacion(
+    frase_paso: String,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
+) -> Result<(), String> {
     validar_frase_paso(&frase_paso)
         .map_err(|_| "La frase de paso debe tener al menos 12 caracteres.".to_string())?;
-    let mut secretos = AlmacenSecretosKeyring::nuevo();
+
+    let estado = repositorio
+        .lock()
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
+    estado.repositorio()?;
+
+    let perfil = estado.perfil_activo().unwrap_or("local");
+
+    let mut secretos = AlmacenSecretosKeyring::para_perfil(perfil)?;
+
     secretos
         .guardar_frase_paso(&frase_paso)
         .map_err(error_almacen_secretos)
 }
 
 #[tauri::command]
-pub fn actualizar_credenciales_git(usuario: String, token: String) -> Result<(), String> {
+pub fn actualizar_credenciales_git(
+    usuario: String,
+    token: String,
+    repositorio: State<'_, Mutex<EstadoLibros>>,
+    generacion_libro: u64,
+) -> Result<(), String> {
     if usuario.trim().is_empty() || token.trim().is_empty() {
         return Err("El usuario y el token de Git son obligatorios.".to_string());
     }
-    let mut secretos = AlmacenSecretosKeyring::nuevo();
+
+    let estado = repositorio
+        .lock()
+        .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+    estado.verificar_generacion(generacion_libro)?;
+
+    estado.repositorio()?;
+
+    let perfil = estado.perfil_activo().unwrap_or("local");
+
+    let mut secretos = AlmacenSecretosKeyring::para_perfil(perfil)?;
     secretos
         .guardar_credenciales_git(&CredencialesGit { usuario, token })
         .map_err(error_almacen_secretos)
@@ -189,25 +247,31 @@ pub fn actualizar_credenciales_git(usuario: String, token: String) -> Result<(),
 #[tauri::command]
 pub async fn sincronizar_libro_personal(
     app: AppHandle,
+    generacion_libro: u64,
 ) -> Result<InformeSincronizacion, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Mutex<RepositorioLibroSqlite>>();
-        let mut repositorio = state
+        let state = app.state::<Mutex<EstadoLibros>>();
+        let mut gestor = state
             .lock()
-            .map_err(|_| "No se pudo acceder al libro local.".to_string())?;
+            .map_err(|_| "No se pudo acceder al gestor de libros.".to_string())?;
+
+        gestor.verificar_generacion(generacion_libro)?;
+
+        let perfil = gestor.perfil_activo().unwrap_or("local").to_string();
+        let repositorio = gestor.repositorio_mut()?;
         let estado = repositorio
             .estado_sincronizacion_personal()
             .map_err(|_| "No se pudo leer la configuración de sincronización.".to_string())?;
         let destino = estado
             .destino
             .ok_or_else(|| "Configura primero un destino de sincronización.".to_string())?;
-        let secretos = AlmacenSecretosKeyring::nuevo();
+        let secretos = AlmacenSecretosKeyring::para_perfil(&perfil)?;
 
         let resultado = match destino.tipo {
             TipoDestinoSincronizacion::Carpeta => {
                 let mut transporte = TransporteCarpeta::nuevo(PathBuf::from(destino.ubicacion));
                 ejecutar_sincronizacion(
-                    &mut repositorio,
+                    repositorio,
                     &mut transporte,
                     &secretos,
                     &estado.dispositivo_id,
@@ -222,11 +286,11 @@ pub async fn sincronizar_libro_personal(
                 })?;
                 let mut transporte = TransporteGit::nuevo(
                     destino.ubicacion,
-                    directorio_app.join("sincronizacion_git"),
+                    directorio_app.join("sincronizacion_git").join(&perfil),
                     credenciales,
                 );
                 ejecutar_sincronizacion(
-                    &mut repositorio,
+                    repositorio,
                     &mut transporte,
                     &secretos,
                     &estado.dispositivo_id,
@@ -236,7 +300,7 @@ pub async fn sincronizar_libro_personal(
         resultado.map_err(error_sincronizacion)
     })
     .await
-    .map_err(|_| "No se pudo completar la sincronización.".to_string())?
+    .map_err(|e| format!("Error ejecutando la tarea de sincronización: {e}"))?
 }
 
 fn ejecutar_sincronizacion(
@@ -261,20 +325,48 @@ fn remoto_git_valido(remoto: &str) -> bool {
     if remoto.trim() != remoto || remoto.chars().any(char::is_control) {
         return false;
     }
-    if !(remoto.starts_with("https://") || remoto.starts_with("file://")) {
+
+    // Acepta URLs SSH de Git con formato usuario@host:ruta
+    if let Some((usuario_host, ruta)) = remoto.split_once(':') {
+        if let Some((usuario, host)) = usuario_host.split_once('@') {
+            let identificador_valido = |s: &str| {
+                !s.is_empty() && s.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                })
+            };
+
+            return identificador_valido(usuario)
+                && identificador_valido(host)
+                && !ruta.is_empty()
+                && !ruta.starts_with('-')
+                && ruta.split('/').all(|parte| {
+                    !parte.is_empty()
+                        && parte != "."
+                        && parte != ".."
+                        && !parte.starts_with('-')
+                        && parte.bytes().all(|b| {
+                            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                        })
+                });
+        }
+    }
+
+    // Repositorios locales utilizados como remotos.
+    if remoto.starts_with("file://") {
+        return remoto.len() > "file://".len();
+    }
+
+    // Repositorios HTTPS sin credenciales incrustadas.
+    if !remoto.starts_with("https://") {
         return false;
     }
-    if remoto.starts_with("file://") {
-        return !remoto[7..].is_empty();
-    }
+
     let autoridad = remoto
         .split_once("://")
         .map(|(_, resto)| resto.split('/').next().unwrap_or_default())
         .unwrap_or_default();
-    !autoridad.is_empty()
-        && !autoridad.contains('@')
-        && !remoto.contains('?')
-        && !remoto.contains('#')
+
+    !autoridad.is_empty() && !autoridad.contains('@') && !remoto.contains('?') && !remoto.contains('#')
 }
 
 fn escribir_archivo_atomico(ruta: &Path, contenido: &[u8]) -> Result<(), String> {

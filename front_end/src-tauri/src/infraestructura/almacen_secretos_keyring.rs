@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::aplicacion::puertos::sincronizacion::{
     AlmacenSecretosSincronizacion, CredencialesGit, ErrorAlmacenSecretos,
 };
+use crate::infraestructura::gestor_libros::sanitizar_usuario_id;
 
 const SERVICIO_KEYRING: &str = "cuentas_claras_sincronizacion";
 const CLAVE_FRASE_PASO: &str = "frase_paso_sincronizacion";
@@ -22,6 +23,7 @@ struct CredencialesGitSerde {
 #[derive(Debug, Clone)]
 pub struct AlmacenSecretosKeyring {
     servicio: String,
+    perfil: String,
 }
 
 impl Default for AlmacenSecretosKeyring {
@@ -34,11 +36,24 @@ impl AlmacenSecretosKeyring {
     pub fn nuevo() -> Self {
         Self {
             servicio: SERVICIO_KEYRING.to_string(),
+            perfil: "local".to_string(),
         }
     }
 
+    pub fn para_perfil(perfil: &str) -> Result<Self, String> {
+        let id = sanitizar_usuario_id(perfil)?;
+
+        Ok(Self {
+            servicio: SERVICIO_KEYRING.to_string(),
+            perfil: id,
+        })
+    }
+
     fn entrada(&self, clave: &str) -> Result<Entry, ErrorAlmacenSecretos> {
-        Entry::new(&self.servicio, clave).map_err(|_| ErrorAlmacenSecretos::OperacionFallida)
+        let clave_perfil = format!("{clave}_{}", self.perfil);
+
+        Entry::new(&self.servicio, &clave_perfil)
+            .map_err(|_| ErrorAlmacenSecretos::OperacionFallida)
     }
 }
 
@@ -129,5 +144,22 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(err, ErrorAlmacenSecretos::OperacionFallida);
+    }
+
+    #[test]
+    fn almacenes_de_usuarios_tienen_claves_diferentes() {
+        let ana = AlmacenSecretosKeyring::para_perfil("ana").unwrap();
+        let beto = AlmacenSecretosKeyring::para_perfil("beto").unwrap();
+
+        let clave_ana = format!("{CLAVE_FRASE_PASO}_{}", ana.perfil);
+        let clave_beto = format!("{CLAVE_FRASE_PASO}_{}", beto.perfil);
+
+        assert_ne!(clave_ana, clave_beto);
+    }
+
+    #[test]
+    fn rechaza_perfiles_inseguros() {
+        assert!(AlmacenSecretosKeyring::para_perfil("../otro").is_err());
+        assert!(AlmacenSecretosKeyring::para_perfil("").is_err());
     }
 }

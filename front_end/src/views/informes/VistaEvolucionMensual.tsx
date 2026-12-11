@@ -37,31 +37,47 @@ export default function VistaEvolucionMensual({
 
   useEffect(() => {
     let cancelado = false;
-    setCargando(true);
-    setErrorConsulta(null);
-    setDatos(null);
-    consultarEvolucionMensual({
-      mesInicio,
-      mesFin,
-      idCuentaFiltro: cuentaFiltroId || undefined,
-      monedaBase,
-      cuentas,
-      movimientosPorCuenta,
-      tasas,
-    })
-      .then((res) => {
+
+    const consultar = async () => {
+      setErrorConsulta(null);
+      setDatos(null);
+
+      if (!mesInicio || !mesFin) {
+        setCargando(false);
+        setErrorConsulta("Debes seleccionar un mes inicial y uno final.");
+        return;
+      }
+
+      if (mesInicio > mesFin) {
+        setCargando(false);
+        setErrorConsulta("El mes inicial no puede ser posterior al mes final.");
+        return;
+      }
+
+      setCargando(true);
+      try {
+        const res = await consultarEvolucionMensual({
+          mesInicio,
+          mesFin,
+          idCuentaFiltro: cuentaFiltroId || undefined,
+          monedaBase,
+          cuentas,
+          movimientosPorCuenta,
+          tasas,
+        });
         if (!cancelado) setDatos(res);
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
         if (!cancelado) {
           setErrorConsulta(
             error instanceof Error ? error.message : "No se pudo consultar la evolución mensual."
           );
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelado) setCargando(false);
-      });
+      }
+    };
+
+    void consultar();
     return () => {
       cancelado = true;
     };
@@ -176,9 +192,15 @@ export default function VistaEvolucionMensual({
       </Tarjeta>
 
       {cargando ? (
-        <Tarjeta style={{ textAlign: "center", padding: "32px", color: "var(--text-secondary)" }}>
-          Calculando evolución mensual...
-        </Tarjeta>
+        <EstadoVacio
+          mensaje="Calculando evolución mensual..."
+          submensaje="Estamos consultando los ingresos, gastos y resultado neto del período."
+        />
+      ) : errorConsulta ? (
+        <EstadoVacio
+          mensaje="No se pudo mostrar la evolución mensual."
+          submensaje="Revisa el rango seleccionado o vuelve a intentarlo."
+        />
       ) : !hayActividad ? (
         <EstadoVacio
           mensaje="No hay ingresos ni gastos registrados en el rango seleccionado."

@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { BACKEND_URL } from "../config/backend";
+import { invoke } from "./tauriInvoke";
+import { obtenerUrlBaseApi } from "./configApi";
 export interface DatosUsuario {
   id: string;
   nombre_usuario: string;
@@ -23,6 +23,7 @@ export interface EntradaLogin {
   correo: string;
   contrasena: string;
 }
+const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
 const STORAGE_KEY_USUARIO = "cuentas_claras_session_user";
 const MSG_SIN_CONEXION = "Sin conexión con el servidor. Tu libro personal sigue funcionando normalmente.";
@@ -47,7 +48,7 @@ export async function verificarEstadoServidor(): Promise<boolean> {
       await invoke("ping_servidor");
       return true;
     }
-    const res = await fetch(`${BACKEND_URL}/ping`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${BACKEND_URL}/ping`, { signal: AbortSignal.timeout(5000) });
     return res.ok;
   } catch {
     return false;
@@ -86,7 +87,7 @@ export async function iniciarSesion(entrada: EntradaLogin): Promise<RespuestaSes
   if (enTauri()) {
     try {
       const sesion = await invoke<RespuestaSesion>("iniciar_sesion", { entrada });
-      guardarSesionCacheada(sesion.access_token, sesion.usuario);
+      //guardarSesionCacheada(sesion.access_token, sesion.usuario);
       return sesion;
     } catch (e) {
       throw new Error(String(e));
@@ -115,19 +116,19 @@ export async function obtenerPerfil(): Promise<DatosUsuario> {
   if (enTauri()) {
     try {
       const perfil = await invoke<DatosUsuario>("obtener_perfil_propio");
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY_USUARIO, JSON.stringify(perfil));
-      }
+      //if (typeof window !== "undefined") {
+      //  localStorage.setItem(STORAGE_KEY_USUARIO, JSON.stringify(perfil));
+      //}
       return perfil;
     } catch (e) {
       const msg = String(e);
-      if (msg.includes("venció")) {
-        if (typeof window !== "undefined") {
-          localStorage.removeItem(STORAGE_KEY_TOKEN);
-          localStorage.removeItem(STORAGE_KEY_USUARIO);
-        }
-      }
-      if (cacheado && !msg.includes("venció")) return cacheado;
+      //if (msg.includes("venció")) {
+      //  if (typeof window !== "undefined") {
+      //    localStorage.removeItem(STORAGE_KEY_TOKEN);
+      //    localStorage.removeItem(STORAGE_KEY_USUARIO);
+      //  }
+      //}
+      //if (cacheado && !msg.includes("venció")) return cacheado;
       throw new Error(msg);
     }
   }
@@ -158,7 +159,11 @@ export async function obtenerPerfil(): Promise<DatosUsuario> {
 }
 export async function cerrarSesion(): Promise<void> {
   if (enTauri()) {
-    await invoke("cerrar_sesion").catch(() => {});
+    try {
+      await invoke("cerrar_sesion");
+    } catch (e) {
+      throw new Error(String(e));
+    }
   }
   if (typeof window !== "undefined") {
     localStorage.removeItem(STORAGE_KEY_TOKEN);

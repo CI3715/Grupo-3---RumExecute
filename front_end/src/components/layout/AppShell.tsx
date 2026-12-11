@@ -1,11 +1,8 @@
 "use client";
 
-import React from "react";
-import { useRouter } from "next/navigation";
+import React, { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useLibro } from "../../context/LibroContext";
-import { verificarEstadoServidor } from "../../services/authService";
-import { sincronizarCambios } from "../../services/syncService";
 import Navbar from "./Navbar";
 import AvisosFlotantes from "./AvisosFlotantes";
 import BannerEstadoConexion from "./BannerEstadoConexion";
@@ -14,8 +11,13 @@ import ModalAuth from "../modals/ModalAuth";
 import ModalAcercaDe from "../modals/ModalAcercaDe";
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
-  const { usuario, setUsuario, avisoSesion, setAvisoSesion, cerrarSesion } = useAuth();
+  const { usuario, avisoSesion, setAvisoSesion, cerrarSesion, estadoLibro } = useAuth();
+  // Durante SSR y la primera renderización del cliente se utiliza el mismo valor.
+  const [esTauri, setEsTauri] = useState(false);
+  useEffect(() => {
+    setEsTauri("__TAURI_INTERNALS__" in window);
+  }, []);
+  const esperandoLibro = esTauri && estadoLibro !== "listo";
   const {
     servidorOffline,
     sincronizandoGlobal,
@@ -31,7 +33,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     setVistaCuentas,
     setCuentaSeleccionadaId,
     setFiltroParHistorial,
-    cargarCuentasTauri,
     setModalAcercaDe,
     modalAcercaDe,
   } = useLibro();
@@ -77,14 +78,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           onCerrarAvisoSesion={() => setAvisoSesion(null)}
         />
 
-        {children}
+        {esperandoLibro ? (
+          <div role="status" style={{ padding: "2rem", textAlign: "center" }}>
+            {estadoLibro === "error"
+              ? "No se pudo preparar el libro activo. Reinicia la aplicación para recuperar la sesión."
+              : "Preparando el libro de esta sesión…"}
+          </div>
+        ) : children}
       </main>
 
       <footer className="app-footer">
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 500 }}>
-          <span>Datos guardados localmente</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 500, flexWrap: "wrap" }}>
+          <span>Datos personales en tu dispositivo</span>
           <span style={{ color: "var(--border-subtle)" }}>•</span>
-          <span style={{ color: "var(--text-muted)" }}>Sin nube. Siempre tuyos.</span>
+          <span style={{ color: "var(--text-muted)" }}>Sincronización colaborativa opcional</span>
         </div>
       </footer>
 
@@ -92,21 +99,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         isOpen={modalAuth}
         modoInicial={modoAuth}
         onClose={cerrarModalAuth}
-        onLoginExitoso={(u) => {
-          setUsuario(u);
+        onLoginExitoso={() => {
           cerrarModalAuth();
           setVistaCuentas("cuentas");
           setCuentaSeleccionadaId(null);
           setFiltroParHistorial(null);
           setAvisoSesion(null);
-          router.push("/");
-          verificarEstadoServidor().then((activo) => {
-            if (activo) {
-              sincronizarCambios()
-                .then(() => cargarCuentasTauri())
-                .catch(() => {});
-            }
-          });
         }}
       />
       <ModalAcercaDe
