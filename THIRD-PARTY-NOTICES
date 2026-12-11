@@ -1,0 +1,48 @@
+Cuentas Claras - Third-Party Notices
+====================================
+
+This file summarizes direct third-party dependencies used by Cuentas Claras.
+The complete dependency manifests are Cargo.toml, package.json, and
+servidor/requirements.txt. License texts for these dependencies are provided
+by their respective upstream projects.
+
+Rust application
+----------------
+- tauri
+- tauri-plugin-opener
+- serde and serde_json
+- reqwest
+- rust_decimal
+- thiserror
+- rusqlite
+- uuid
+- keyring
+- chrono
+- argon2
+- chacha20poly1305
+- zeroize
+- base64
+- tokio
+
+Frontend
+--------
+- @tauri-apps/api
+- @tauri-apps/plugin-opener
+- Next.js
+- React and React DOM
+- @tauri-apps/cli
+- TypeScript
+- tsx
+
+Python server
+-------------
+- FastAPI
+- Pydantic
+- Uvicorn
+- SQLAlchemy
+- HTTPX
+- pytest
+- Hypothesis
+- psycopg
+- argon2-cffi
+- PyJWT
