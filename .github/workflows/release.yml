@@ -64,6 +64,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: front_end/src-tauri -> target
+          shared-key: windows
 
       - name: Install frontend dependencies
         working-directory: front_end
@@ -110,6 +111,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: front_end/src-tauri -> target
+          shared-key: linux
 
       - name: Install frontend dependencies
         working-directory: front_end
@@ -146,9 +148,90 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Configure and verify Android signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "${ANDROID_KEYSTORE_BASE64// }" ]]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 esta vacio."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
+          cat > "$RUNNER_TEMP/VerifyKeystore.java" <<'JAVA'
+          import java.io.*;
+          import java.security.*;
+          import java.util.*;
+
+          public class VerifyKeystore {
+            public static void main(String[] args) throws Exception {
+              String storePath = System.getenv("RUNNER_TEMP") + "/upload-keystore.jks";
+              String outPath = "front_end/src-tauri/gen/android/keystore.properties";
+              String storePass = System.getenv("ANDROID_KEYSTORE_PASSWORD");
+              String keyPass = System.getenv("ANDROID_KEY_PASSWORD");
+              String rawAlias = System.getenv("ANDROID_KEY_ALIAS");
+              String alias = rawAlias == null ? "" : rawAlias.trim();
+
+              if (storePass == null || storePass.isEmpty()) throw new IllegalStateException("ANDROID_KEYSTORE_PASSWORD esta vacio.");
+              if (keyPass == null || keyPass.isEmpty()) throw new IllegalStateException("ANDROID_KEY_PASSWORD esta vacio.");
+              if (alias.isEmpty()) throw new IllegalStateException("ANDROID_KEY_ALIAS esta vacio.");
+
+              KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
+              try (FileInputStream fis = new FileInputStream(storePath)) {
+                ks.load(fis, storePass.toCharArray());
+              }
+
+              List<String> keyAliases = new ArrayList<>();
+              Enumeration<String> en = ks.aliases();
+              while (en.hasMoreElements()) {
+                String a = en.nextElement();
+                if (ks.isKeyEntry(a)) keyAliases.add(a);
+              }
+
+              String resolvedAlias = null;
+              for (String a : keyAliases) {
+                if (a.equals(alias)) { resolvedAlias = a; break; }
+              }
+              if (resolvedAlias == null) {
+                for (String a : keyAliases) {
+                  if (a.equalsIgnoreCase(alias)) { resolvedAlias = a; break; }
+                }
+              }
+              if (resolvedAlias == null) {
+                throw new IllegalStateException("ANDROID_KEY_ALIAS no existe en el keystore (entradas PrivateKeyEntry=" + keyAliases.size() + ").");
+              }
+
+              Key k = ks.getKey(resolvedAlias, keyPass.toCharArray());
+              java.security.cert.Certificate[] chain = ks.getCertificateChain(resolvedAlias);
+              if (k == null || chain == null || chain.length == 0) {
+                throw new IllegalStateException("No se pudo leer la clave privada o cadena de certificados.");
+              }
+
+              Properties props = new Properties();
+              props.setProperty("keyAlias", resolvedAlias);
+              props.setProperty("storePassword", storePass);
+              props.setProperty("keyPassword", keyPass);
+              props.setProperty("storeFile", storePath);
+              try (FileOutputStream fos = new FileOutputStream(outPath)) {
+                props.store(fos, null);
+              }
+              System.out.println("Keystore Android verificado correctamente (entradas=" + keyAliases.size() + ").");
+            }
+          }
+          JAVA
+          java "$RUNNER_TEMP/VerifyKeystore.java"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: front_end/src-tauri -> target
+          shared-key: android
 
       - name: Install cargo-tauri CLI for Android Gradle plugin
         uses: taiki-e/install-action@v2
@@ -168,22 +251,6 @@ jobs:
       - name: Install frontend dependencies
         working-directory: front_end
         run: pnpm install --frozen-lockfile
-
-      - name: Configure Android signing
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
-          cat > front_end/src-tauri/gen/android/keystore.properties <<EOF
-          keyAlias=$ANDROID_KEY_ALIAS
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyPassword=$ANDROID_KEY_PASSWORD
-          storeFile=$RUNNER_TEMP/upload-keystore.jks
-          EOF
 
       - name: Build signed APK
         working-directory: front_end
