@@ -22,13 +22,13 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    compileSdk = 37
+    compileSdk = 35
     namespace = "com.davidapm.cuentas_claras"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.davidapm.cuentas_claras"
         minSdk = 24
-        targetSdk = 37
+        targetSdk = 35
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
