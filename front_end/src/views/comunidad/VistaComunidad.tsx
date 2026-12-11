@@ -1,7 +1,8 @@
 "use client";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { DatosUsuario } from "../../services/authService";
-import { MonedaItem } from "../../types/tasas";
+import { MonedaItem, TasaCambioItem } from "../../types/tasas";
+import { listarHistorialTasas, obtenerFechaHoyISO } from "../../services/tasasService";
 import { CuentaItem } from "../cuentas/ListaCuentas";
 import { formatearMonto } from "../../utils/formato";
 import { useAuth } from "../../context/AuthContext";
@@ -107,10 +108,34 @@ export default function VistaComunidad({
   const [categoriaGrupoId, setCategoriaGrupoId] = useState<string>("cat-otros-gastos");
   const [categoriasArbolGasto, setCategoriasArbolGasto] = useState<CategoriaNodo[]>([]);
   const [partesPendientes, setPartesPendientes] = useState<PartePendienteLocal[]>([]);
+  const [tasasCambio, setTasasCambio] = useState<TasaCambioItem[]>([]);
   const [colaOffline, setColaOffline] = useState<OperacionGastoOffline[]>([]);
   const [rechazosCola, setRechazosCola] = useState<RechazoColaOffline[]>([]);
   const [sincronizando, setSincronizando] = useState(false);
   const [ultimaSync, setUltimaSync] = useState<string | null>(null);
+
+  const buscarTasaDirectaVigente = useCallback(
+    (origen: string, destino: string, fechaISO: string): TasaCambioItem | null => {
+      const orig = origen.trim().toUpperCase();
+      const dest = destino.trim().toUpperCase();
+      if (!orig || !dest || orig === dest) return null;
+      let mejor: TasaCambioItem | null = null;
+      for (const t of tasasCambio) {
+        if (t.eliminada) continue;
+        if (
+          t.origen.trim().toUpperCase() === orig &&
+          t.destino.trim().toUpperCase() === dest &&
+          t.fecha_vigencia <= fechaISO
+        ) {
+          if (!mejor || t.fecha_vigencia > mejor.fecha_vigencia) {
+            mejor = t;
+          }
+        }
+      }
+      return mejor;
+    },
+    [tasasCambio]
+  );
 
   const cacheKeySocial = usuario ? `cuentas_claras_cache_social_${usuario.id}` : null;
 
@@ -129,9 +154,10 @@ export default function VistaComunidad({
       return;
     }
 
-    const [pend, cola] = await Promise.all([
+    const [pend, cola, tasas] = await Promise.all([
       listarPartesPendientes(generacionOperacion),
       listarColaOffline(generacionOperacion),
+      listarHistorialTasas(undefined, undefined, generacionOperacion).catch(() => []),
     ]);
 
     if (enTauri && generacionActualRef.current !== generacionOperacion) {
@@ -140,6 +166,7 @@ export default function VistaComunidad({
 
     setPartesPendientes(pend);
     setColaOffline(cola);
+    setTasasCambio(tasas);
     setRechazosCola(obtenerRechazosColaLocal());
     setUltimaSync(obtenerUltimaSincronizacion());
     if (grupoIdActual) {
@@ -682,7 +709,12 @@ export default function VistaComunidad({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {partesPendientes.map((p) => {
-              const cuentasCompatibles = cuentasPersonales.filter((c) => c.moneda === p.moneda);
+              const fechaParte = (p.fecha || obtenerFechaHoyISO()).slice(0, 10);
+              const cuentasCompatibles = cuentasPersonales.filter(
+                (c) =>
+                  c.moneda === p.moneda ||
+                  buscarTasaDirectaVigente(p.moneda, c.moneda, fechaParte) !== null
+              );
               return (
                 <div
                   key={p.id}
@@ -705,7 +737,7 @@ export default function VistaComunidad({
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     {cuentasCompatibles.length === 0 ? (
                       <span style={{ fontSize: "12px", color: "#B45309", fontWeight: 600 }}>
-                        Crea una cuenta en {p.moneda} en Mis Cuentas
+                        Crea una cuenta en {p.moneda} o registra una tasa directa {p.moneda} → moneda de tu cuenta al {fechaParte}
                       </span>
                     ) : (
                       <select
@@ -715,6 +747,7 @@ export default function VistaComunidad({
                         onChange={async (e) => {
                           const cid = e.target.value;
                           if (!cid) return;
+                          const cuentaSel = cuentasPersonales.find((c) => c.id === cid);
                           await ejecutarAccion(async () => {
                             const generacionOperacion =
                               estadoLibro === "listo" &&
@@ -732,11 +765,12 @@ export default function VistaComunidad({
                               throw new Error("El libro todavía no está preparado.");
                             }
                           
-                            await elegirCuentaGrupo(
+                            const res = await elegirCuentaGrupo(
                               p.grupo_id,
                               cid,
                               p.moneda,
-                              generacionOperacion
+                              generacionOperacion,
+                              cuentaSel?.moneda
                             );
                           
                             if (enTauri && generacionActualRef.current !== generacionOperacion) {
@@ -751,19 +785,29 @@ export default function VistaComunidad({
                           
                             setAviso({
                               tipo: "exito",
-                              texto: `Cuenta asignada a '${p.nombre_grupo}' y gasto aplicado.`,
+                              texto:
+                                res.partes_aplicadas > 0
+                                  ? `Cuenta asignada a '${p.nombre_grupo}' y ${res.partes_aplicadas} gasto(s) aplicado(s).`
+                                  : `Cuenta asignada a '${p.nombre_grupo}'. Algunos gastos quedan pendientes por falta de tasa vigente a su fecha.`,
                             });
                           });
                         }}
                       >
                         <option value="" disabled>
-                          Seleccionar cuenta en {p.moneda}...
+                          Seleccionar cuenta ({p.moneda} o tasa directa)...
                         </option>
-                        {cuentasCompatibles.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.nombre} ({c.saldo_formateado})
-                          </option>
-                        ))}
+                        {cuentasCompatibles.map((c) => {
+                          const tasa =
+                            c.moneda !== p.moneda
+                              ? buscarTasaDirectaVigente(p.moneda, c.moneda, fechaParte)
+                              : null;
+                          return (
+                            <option key={c.id} value={c.id}>
+                              {c.nombre} ({c.saldo_formateado}
+                              {tasa ? ` · tasa ${p.moneda}→${c.moneda}: ${tasa.valor}` : ""})
+                            </option>
+                          );
+                        })}
                       </select>
                     )}
                   </div>
@@ -1154,78 +1198,95 @@ export default function VistaComunidad({
               <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
                 Cuenta asociada ({grupoActivo.moneda}):
               </span>
-              {cuentasPersonales.filter((c) => c.moneda === grupoActivo.moneda).length === 0 ? (
-                <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-                  Sin cuentas en {grupoActivo.moneda}
-                </span>
-              ) : (
-                <select
-                  className="form-select"
-                  value={cuentaElegidaGrupo?.cuenta_id_personal || ""}
-                  style={{ fontSize: "12.5px", padding: "6px 10px", minWidth: "185px" }}
-                  onChange={async (e) => {
-                    const nuevaCuentaId = e.target.value;
-                    if (!nuevaCuentaId) return;
-                    await ejecutarAccion(async () => {
-                      const generacionOperacion =
-                        estadoLibro === "listo" &&
-                        contextoLibro &&
-                        usuario &&
-                        contextoLibro.usuario_id === usuario.id
-                          ? contextoLibro.generacion
-                          : undefined;
-                    
-                      const enTauri =
-                        typeof window !== "undefined" &&
-                        "__TAURI_INTERNALS__" in window;
-                    
-                      if (enTauri && generacionOperacion === undefined) {
-                        throw new Error("El libro todavía no está preparado.");
-                      }
-                    
-                      const res = await elegirCuentaGrupo(
-                        grupoActivo.id,
-                        nuevaCuentaId,
-                        grupoActivo.moneda,
-                        generacionOperacion
-                      );
-                    
-                      if (enTauri && generacionActualRef.current !== generacionOperacion) {
-                        return;
-                      }
-                    
-                      await refrescarEstadoLocalSync(grupoActivo.id);
-                    
-                      if (enTauri && generacionActualRef.current !== generacionOperacion) {
-                        return;
-                      }
-                    
-                      const nombreCta =
-                        cuentasPersonales.find((c) => c.id === nuevaCuentaId)?.nombre ||
-                        nuevaCuentaId;
-                    
-                      setAviso({
-                        tipo: "exito",
-                        texto:
-                          res.partes_aplicadas > 0
-                            ? `Cuenta '${nombreCta}' vinculada y ${res.partes_aplicadas} gasto(s) aplicado(s).`
-                            : `Cuenta '${nombreCta}' vinculada a este grupo.`,
+              {(() => {
+                const hoyISO = obtenerFechaHoyISO();
+                const cuentasCompatiblesGrupo = cuentasPersonales.filter(
+                  (c) =>
+                    c.moneda === grupoActivo.moneda ||
+                    buscarTasaDirectaVigente(grupoActivo.moneda, c.moneda, hoyISO) !== null ||
+                    c.id === cuentaElegidaGrupo?.cuenta_id_personal
+                );
+                if (cuentasCompatiblesGrupo.length === 0) {
+                  return (
+                    <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+                      Sin cuentas en {grupoActivo.moneda} ni tasa directa
+                    </span>
+                  );
+                }
+                return (
+                  <select
+                    className="form-select"
+                    value={cuentaElegidaGrupo?.cuenta_id_personal || ""}
+                    style={{ fontSize: "12.5px", padding: "6px 10px", minWidth: "185px" }}
+                    onChange={async (e) => {
+                      const nuevaCuentaId = e.target.value;
+                      if (!nuevaCuentaId) return;
+                      const cuentaSel = cuentasPersonales.find((c) => c.id === nuevaCuentaId);
+                      await ejecutarAccion(async () => {
+                        const generacionOperacion =
+                          estadoLibro === "listo" &&
+                          contextoLibro &&
+                          usuario &&
+                          contextoLibro.usuario_id === usuario.id
+                            ? contextoLibro.generacion
+                            : undefined;
+
+                        const enTauri =
+                          typeof window !== "undefined" &&
+                          "__TAURI_INTERNALS__" in window;
+
+                        if (enTauri && generacionOperacion === undefined) {
+                          throw new Error("El libro todavía no está preparado.");
+                        }
+
+                        const res = await elegirCuentaGrupo(
+                          grupoActivo.id,
+                          nuevaCuentaId,
+                          grupoActivo.moneda,
+                          generacionOperacion,
+                          cuentaSel?.moneda
+                        );
+
+                        if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                          return;
+                        }
+
+                        await refrescarEstadoLocalSync(grupoActivo.id);
+
+                        if (enTauri && generacionActualRef.current !== generacionOperacion) {
+                          return;
+                        }
+
+                        const nombreCta = cuentaSel?.nombre || nuevaCuentaId;
+
+                        setAviso({
+                          tipo: "exito",
+                          texto:
+                            res.partes_aplicadas > 0
+                              ? `Cuenta '${nombreCta}' vinculada y ${res.partes_aplicadas} gasto(s) aplicado(s).`
+                              : `Cuenta '${nombreCta}' vinculada a este grupo.`,
+                        });
                       });
-                    });
-                  }}
-                >
-                  <option value="" disabled>
-                    Seleccionar cuenta...
-                  </option>
-                  {cuentasPersonales
-                    .filter((c) => c.moneda === grupoActivo.moneda)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nombre} ({c.saldo_formateado})
-                      </option>
-                    ))}
-                </select>
-              )}
+                    }}
+                  >
+                    <option value="" disabled>
+                      Seleccionar cuenta...
+                    </option>
+                    {cuentasCompatiblesGrupo.map((c) => {
+                      const tasa =
+                        c.moneda !== grupoActivo.moneda
+                          ? buscarTasaDirectaVigente(grupoActivo.moneda, c.moneda, hoyISO)
+                          : null;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre} ({c.saldo_formateado}
+                          {tasa ? ` · tasa ${grupoActivo.moneda}→${c.moneda}: ${tasa.valor}` : ""})
+                        </option>
+                      );
+                    })}
+                  </select>
+                );
+              })()}
               <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
                 Categoría:
               </span>

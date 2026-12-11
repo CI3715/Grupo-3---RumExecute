@@ -7,13 +7,18 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::aplicacion::proyeccion_monedas::{
+    catalogo_desde_eventos, tasas_activas_desde_eventos,
+};
 use crate::aplicacion::puertos::sincronizacion::{
     DireccionLoteSincronizacion, RepositorioLibroSincronizable,
 };
 use crate::aplicacion::puertos::{ErrorRepositorio, RepositorioLibro};
+use crate::dominio::conversion::convertir_monto_tasa_directa;
 use crate::dominio::evento::{DatosGastoDeGrupoAplicado, EventoLibro, ResultadoFusion};
-use crate::dominio::moneda::CodigoMoneda;
+use crate::dominio::moneda::{CatalogoMonedas, CodigoMoneda};
 use crate::dominio::monto::Monto;
+use crate::dominio::tasa_cambio::HistorialTasas;
 
 // ============================================================================
 // Modelos DTO de Persistencia Local SQLite (Entrega 7)
@@ -113,6 +118,116 @@ fn parsear_instante_utc(valor: &str) -> Result<DateTime<Utc>, ErrorRepositorio> 
                 "No se pudo interpretar el instante UTC '{valor}': {error}"
             ))
         })
+}
+
+fn cargar_contexto_conversion_tx(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<(CatalogoMonedas, HistorialTasas, HashMap<String, CodigoMoneda>), ErrorRepositorio> {
+    let mut consulta = tx
+        .prepare("SELECT evento_json FROM eventos_libro ORDER BY secuencia ASC")
+        .map_err(|error| ErrorRepositorio(format!("No se pudieron consultar eventos SQLite: {error}")))?;
+    let filas = consulta
+        .query_map([], |fila| fila.get::<_, String>(0))
+        .map_err(|error| ErrorRepositorio(format!("No se pudieron leer eventos SQLite: {error}")))?;
+
+    let mut eventos = Vec::new();
+    for fila in filas {
+        let json = fila.map_err(|error| {
+            ErrorRepositorio(format!("No se pudo leer un evento SQLite: {error}"))
+        })?;
+        let evento: EventoLibro = serde_json::from_str(&json).map_err(|error| {
+            ErrorRepositorio(format!("No se pudo deserializar un evento SQLite: {error}"))
+        })?;
+        eventos.push(evento);
+    }
+
+    let catalogo = catalogo_desde_eventos(&eventos)
+        .map_err(|e| ErrorRepositorio(format!("Error reconstruyendo catálogo de monedas: {e}")))?;
+    let tasas_activas = tasas_activas_desde_eventos(&eventos)
+        .map_err(|e| ErrorRepositorio(format!("Error reconstruyendo tasas activas: {e}")))?;
+    let mut historial = HistorialTasas::nuevo();
+    for t in tasas_activas {
+        historial.registrar(t.tasa);
+    }
+
+    let mut cuentas_monedas = HashMap::new();
+    for ev in &eventos {
+        if let EventoLibro::CuentaCreada { datos, .. } = ev {
+            cuentas_monedas.insert(datos.id_cuenta.clone(), datos.moneda);
+        }
+    }
+
+    Ok((catalogo, historial, cuentas_monedas))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn aplicar_gasto_grupo_en_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id_evento_servidor: &str,
+    id_cuenta: &str,
+    grupo_id: &str,
+    nombre_grupo: &str,
+    gasto_id: &str,
+    concepto: &str,
+    monto_convertido: Monto,
+    fecha_utc: DateTime<Utc>,
+    momento_actual: DateTime<Utc>,
+    momento_texto: &str,
+    dispositivo: &str,
+) -> Result<(), ErrorRepositorio> {
+    let id_movimiento = EventoLibro::id_movimiento_gasto_grupo(id_evento_servidor);
+    let datos = DatosGastoDeGrupoAplicado {
+        id_evento_servidor: id_evento_servidor.to_string(),
+        id_movimiento,
+        id_cuenta: id_cuenta.to_string(),
+        grupo_id: grupo_id.to_string(),
+        nombre_grupo: nombre_grupo.to_string(),
+        gasto_id: gasto_id.to_string(),
+        concepto: concepto.to_string(),
+        monto: monto_convertido,
+        fecha: fecha_utc,
+    };
+
+    let ev_libro = EventoLibro::nuevo_gasto_de_grupo_aplicado(
+        momento_actual,
+        dispositivo,
+        datos,
+    )
+    .map_err(|e| ErrorRepositorio(e.to_string()))?;
+
+    let json = serde_json::to_string(&ev_libro)
+        .map_err(|e| ErrorRepositorio(format!("Error serializando evento: {e}")))?;
+
+    tx.execute(
+        "INSERT INTO eventos_libro (id, tipo, momento_registro, dispositivo_origen, evento_json)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            ev_libro.id(),
+            ev_libro.tipo(),
+            ev_libro.momento_registro().to_rfc3339_opts(
+                chrono::SecondsFormat::AutoSi,
+                true,
+            ),
+            ev_libro.dispositivo_origen(),
+            json
+        ],
+    )
+    .map_err(|e| ErrorRepositorio(format!("Error insertando en eventos_libro: {e}")))?;
+
+    tx.execute(
+        "INSERT INTO local_eventos_servidor_aplicados (id_evento_servidor, evento_libro_id, aplicado_en)
+         VALUES (?1, ?2, ?3)",
+        params![id_evento_servidor, ev_libro.id(), momento_texto],
+    )
+    .map_err(|e| ErrorRepositorio(format!("Error registrando evento servidor: {e}")))?;
+
+    tx.execute(
+        "DELETE FROM local_partes_pendientes WHERE id_evento_servidor = ?1",
+        params![id_evento_servidor],
+    )
+    .map_err(|e| ErrorRepositorio(format!("Error eliminando parte pendiente: {e}")))?;
+
+    Ok(())
 }
 
 // ============================================================================
@@ -355,21 +470,56 @@ impl RepositorioLibroSqlite {
         &mut self,
         grupo_id: &str,
         cuenta_id: &str,
-        moneda: &str,
+        moneda_cuenta: &str,
+        moneda_grupo: &str,
         momento_actual: DateTime<Utc>,
         dispositivo: &str,
     ) -> Result<usize, ErrorRepositorio> {
+        let cod_moneda_cuenta = CodigoMoneda::parse(moneda_cuenta)
+            .map_err(|e| ErrorRepositorio(format!("Moneda de cuenta inválida: {e:?}")))?;
+        let cod_moneda_grupo = CodigoMoneda::parse(moneda_grupo)
+            .map_err(|e| ErrorRepositorio(format!("Moneda de grupo inválida: {e:?}")))?;
+
         let tx = self
             .conexion
             .transaction()
             .map_err(|e| ErrorRepositorio(format!("Error iniciando transacción SQLite: {e}")))?;
+
+        let (catalogo, historial, cuentas_monedas) = cargar_contexto_conversion_tx(&tx)?;
+        if let Some(moneda_real) = cuentas_monedas.get(cuenta_id) {
+            if *moneda_real != cod_moneda_cuenta {
+                return Err(ErrorRepositorio(format!(
+                    "La cuenta '{}' pertenece a {} y no a {}.",
+                    cuenta_id, moneda_real, cod_moneda_cuenta
+                )));
+            }
+        }
+
+        if cod_moneda_cuenta != cod_moneda_grupo
+            && historial
+                .obtener_tasa_directa_vigente(
+                    cod_moneda_grupo,
+                    cod_moneda_cuenta,
+                    momento_actual.date_naive(),
+                )
+                .is_none()
+        {
+            return Err(ErrorRepositorio(format!(
+                "No existe una tasa directa vigente de {} a {} para asociar esta cuenta al grupo.",
+                cod_moneda_grupo, cod_moneda_cuenta
+            )));
+        }
+
+        let decimales_cuenta = catalogo
+            .decimales(&cod_moneda_cuenta)
+            .unwrap_or_else(|_| cod_moneda_cuenta.decimales());
 
         let momento_texto = momento_actual.to_rfc3339_opts(
             chrono::SecondsFormat::AutoSi,
             true,
         );
 
-        // Guardar la asignación de cuenta por grupo
+        // Guardar la asignación de cuenta por grupo (con la moneda real de la cuenta)
         tx.execute(
             "INSERT INTO local_cuentas_por_grupo (grupo_id, cuenta_id_personal, moneda, actualizado_en)
              VALUES (?1, ?2, ?3, ?4)
@@ -377,11 +527,11 @@ impl RepositorioLibroSqlite {
                 cuenta_id_personal = excluded.cuenta_id_personal,
                 moneda = excluded.moneda,
                 actualizado_en = excluded.actualizado_en",
-            params![grupo_id, cuenta_id, moneda, &momento_texto],
+            params![grupo_id, cuenta_id, cod_moneda_cuenta.as_str(), &momento_texto],
         )
         .map_err(|e| ErrorRepositorio(format!("Error guardando cuenta de grupo: {e}")))?;
 
-        // Buscar partes pendientes para este grupo y aplicarlas automáticamente (INV-18 / Subtarea 2.3)
+        // Buscar partes pendientes para este grupo y aplicarlas si existe tasa directa vigente a la fecha del gasto
         let mut consulta = tx
             .prepare(
                 "SELECT id, id_evento_servidor, grupo_id, nombre_grupo, gasto_id, concepto, monto, moneda, fecha
@@ -411,67 +561,34 @@ impl RepositorioLibroSqlite {
 
         let mut aplicadas = 0;
         for (_id_parte, id_ev_servidor, g_id, nom_g, gasto_id, concepto, monto_str, mon, fecha) in filas {
-            if mon.trim().eq_ignore_ascii_case(moneda.trim()) {
-                let monto_dec = Decimal::from_str(&monto_str)
-                    .map_err(|e| ErrorRepositorio(format!("Error convirtiendo monto decimal: {e}")))?;
-                let cod_moneda = CodigoMoneda::parse(&mon)
-                    .map_err(|e| ErrorRepositorio(format!("Moneda inválida: {e:?}")))?;
-                let monto_obj = Monto::new(monto_dec, cod_moneda);
+            let monto_dec = Decimal::from_str(&monto_str)
+                .map_err(|e| ErrorRepositorio(format!("Error convirtiendo monto decimal: {e}")))?;
+            let cod_moneda_parte = CodigoMoneda::parse(&mon)
+                .map_err(|e| ErrorRepositorio(format!("Moneda inválida: {e:?}")))?;
+            let fecha_utc = parsear_instante_utc(&fecha)?;
+            let monto_parte = Monto::new(monto_dec, cod_moneda_parte);
 
-                let id_evento_local = uuid::Uuid::new_v4().to_string();
-                let id_movimiento = EventoLibro::id_movimiento_gasto_grupo(&id_ev_servidor);
-
-                let datos = DatosGastoDeGrupoAplicado {
-                    id_evento_servidor: id_ev_servidor.clone(),
-                    id_movimiento,
-                    id_cuenta: cuenta_id.to_string(),
-                    grupo_id: g_id,
-                    nombre_grupo: nom_g,
-                    gasto_id,
-                    concepto,
-                    monto: monto_obj,
-                    fecha: parsear_instante_utc(&fecha)?,
-                };
-
-                let ev_libro = EventoLibro::nuevo_gasto_de_grupo_aplicado(
+            if let Ok(monto_convertido) = convertir_monto_tasa_directa(
+                &monto_parte,
+                cod_moneda_cuenta,
+                fecha_utc.date_naive(),
+                &historial,
+                decimales_cuenta,
+            ) {
+                aplicar_gasto_grupo_en_tx(
+                    &tx,
+                    &id_ev_servidor,
+                    cuenta_id,
+                    &g_id,
+                    &nom_g,
+                    &gasto_id,
+                    &concepto,
+                    monto_convertido,
+                    fecha_utc,
                     momento_actual,
+                    &momento_texto,
                     dispositivo,
-                    datos,
-                )
-                .map_err(|e| ErrorRepositorio(e.to_string()))?;
-
-                let json = serde_json::to_string(&ev_libro)
-                    .map_err(|e| ErrorRepositorio(format!("Error serializando evento: {e}")))?;
-
-                tx.execute(
-                    "INSERT INTO eventos_libro (id, tipo, momento_registro, dispositivo_origen, evento_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        ev_libro.id(),
-                        ev_libro.tipo(),
-                        ev_libro.momento_registro().to_rfc3339_opts(
-                            chrono::SecondsFormat::AutoSi,
-                            true,
-                        ),
-                        ev_libro.dispositivo_origen(),
-                        json
-                    ],
-                )
-                .map_err(|e| ErrorRepositorio(format!("Error insertando en eventos_libro: {e}")))?;
-
-                tx.execute(
-                    "INSERT INTO local_eventos_servidor_aplicados (id_evento_servidor, evento_libro_id, aplicado_en)
-                     VALUES (?1, ?2, ?3)",
-                    params![id_ev_servidor, id_evento_local, &momento_texto],
-                )
-                .map_err(|e| ErrorRepositorio(format!("Error registrando evento servidor: {e}")))?;
-
-                tx.execute(
-                    "DELETE FROM local_partes_pendientes WHERE id_evento_servidor = ?1",
-                    params![id_ev_servidor],
-                )
-                .map_err(|e| ErrorRepositorio(format!("Error eliminando parte pendiente: {e}")))?;
-
+                )?;
                 aplicadas += 1;
             }
         }
@@ -603,6 +720,8 @@ impl RepositorioLibroSqlite {
             .transaction()
             .map_err(|e| ErrorRepositorio(format!("Error iniciando transacción SQLite: {e}")))?;
 
+        let (catalogo, historial, _) = cargar_contexto_conversion_tx(&tx)?;
+
         let momento_texto = momento_actual.to_rfc3339_opts(
             chrono::SecondsFormat::AutoSi,
             true,
@@ -637,73 +756,46 @@ impl RepositorioLibroSqlite {
                 .optional()
                 .map_err(|e| ErrorRepositorio(format!("Error consultando cuenta de grupo: {e}")))?;
 
+            let fecha_utc = parsear_instante_utc(&ev.fecha)?;
+
             if let Some((id_cuenta, moneda_cuenta)) = cuenta_asignada {
-                if moneda_cuenta.trim().eq_ignore_ascii_case(ev.moneda.trim()) {
-                    // Hay cuenta y la moneda coincide exactamente (INV-18)
-                    let cod_moneda = CodigoMoneda::parse(&ev.moneda)
-                        .map_err(|e| ErrorRepositorio(format!("Moneda inválida: {e:?}")))?;
-                    let monto_obj = Monto::new(ev.monto_parte, cod_moneda);
-                    let id_movimiento = EventoLibro::id_movimiento_gasto_grupo(&ev.id);
+                let cod_moneda_ev = CodigoMoneda::parse(&ev.moneda)
+                    .map_err(|e| ErrorRepositorio(format!("Moneda inválida: {e:?}")))?;
+                let cod_moneda_cuenta = CodigoMoneda::parse(&moneda_cuenta)
+                    .map_err(|e| ErrorRepositorio(format!("Moneda de cuenta inválida: {e:?}")))?;
+                let decimales_cuenta = catalogo
+                    .decimales(&cod_moneda_cuenta)
+                    .unwrap_or_else(|_| cod_moneda_cuenta.decimales());
+                let monto_parte = Monto::new(ev.monto_parte, cod_moneda_ev);
 
-                    let datos = DatosGastoDeGrupoAplicado {
-                        id_evento_servidor: ev.id.clone(),
-                        id_movimiento,
-                        id_cuenta,
-                        grupo_id: ev.grupo_id.clone(),
-                        nombre_grupo: ev.nombre_grupo.clone(),
-                        gasto_id: ev.gasto_id.clone(),
-                        concepto: ev.concepto.clone(),
-                        monto: monto_obj,
-                        fecha: parsear_instante_utc(&ev.fecha)?,
-                    };
-
-                    let ev_libro = EventoLibro::nuevo_gasto_de_grupo_aplicado(
+                if let Ok(monto_convertido) = convertir_monto_tasa_directa(
+                    &monto_parte,
+                    cod_moneda_cuenta,
+                    fecha_utc.date_naive(),
+                    &historial,
+                    decimales_cuenta,
+                ) {
+                    aplicar_gasto_grupo_en_tx(
+                        &tx,
+                        &ev.id,
+                        &id_cuenta,
+                        &ev.grupo_id,
+                        &ev.nombre_grupo,
+                        &ev.gasto_id,
+                        &ev.concepto,
+                        monto_convertido,
+                        fecha_utc,
                         momento_actual,
+                        &momento_texto,
                         dispositivo,
-                        datos,
-                    )
-                    .map_err(|e| ErrorRepositorio(e.to_string()))?;
-
-                    let json = serde_json::to_string(&ev_libro).map_err(|e| {
-                        ErrorRepositorio(format!("Error serializando evento: {e}"))
-                    })?;
-
-                    tx.execute(
-                        "INSERT INTO eventos_libro (id, tipo, momento_registro, dispositivo_origen, evento_json)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![
-                            ev_libro.id(),
-                            ev_libro.tipo(),
-                            ev_libro.momento_registro().to_rfc3339_opts(
-                                chrono::SecondsFormat::AutoSi,
-                                true,
-                            ),
-                            ev_libro.dispositivo_origen(),
-                            json
-                        ],
-                    )
-                    .map_err(|e| ErrorRepositorio(format!("Error insertando en eventos_libro: {e}")))?;
-
-                    tx.execute(
-                        "INSERT INTO local_eventos_servidor_aplicados (id_evento_servidor, evento_libro_id, aplicado_en)
-                         VALUES (?1, ?2, ?3)",
-                        params![ev.id, ev_libro.id(), &momento_texto],
-                    )
-                    .map_err(|e| ErrorRepositorio(format!("Error registrando evento servidor: {e}")))?;
-                    
-                    // Si estaba en partes pendientes, eliminarlo
-                    tx.execute(
-                        "DELETE FROM local_partes_pendientes WHERE id_evento_servidor = ?1",
-                        params![ev.id],
-                    )
-                    .map_err(|e| ErrorRepositorio(format!("Error limpiando parte pendiente: {e}")))?;
+                    )?;
 
                     eventos_aplicados += 1;
                     continue;
                 }
             }
 
-            // Si no hay cuenta asignada o no coincide la moneda, va a pendientes de aplicar (INV-18)
+            // Si no hay cuenta asignada o no hay tasa directa vigente para la fecha del gasto, va a pendientes
             let id_parte = uuid::Uuid::new_v4().to_string();
             let incluye_redondeo_int = if ev.incluye_redondeo { 1 } else { 0 };
             tx.execute(
@@ -728,6 +820,89 @@ impl RepositorioLibroSqlite {
             .map_err(|e| ErrorRepositorio(format!("Error guardando parte pendiente: {e}")))?;
 
             partes_pendientes += 1;
+        }
+
+        // Reintentar pendientes previos que ahora sí tengan cuenta asignada y tasa directa vigente a su fecha
+        let mut consulta_pend = tx
+            .prepare(
+                "SELECT p.id_evento_servidor, c.cuenta_id_personal, c.moneda, p.grupo_id, p.nombre_grupo, p.gasto_id, p.concepto, p.monto, p.moneda, p.fecha
+                 FROM local_partes_pendientes p
+                 INNER JOIN local_cuentas_por_grupo c ON c.grupo_id = p.grupo_id",
+            )
+            .map_err(|e| ErrorRepositorio(format!("Error consultando pendientes aplicables: {e}")))?;
+        let pendientes_candidatas = consulta_pend
+            .query_map([], |fila| {
+                Ok((
+                    fila.get::<_, String>(0)?,
+                    fila.get::<_, String>(1)?,
+                    fila.get::<_, String>(2)?,
+                    fila.get::<_, String>(3)?,
+                    fila.get::<_, String>(4)?,
+                    fila.get::<_, String>(5)?,
+                    fila.get::<_, String>(6)?,
+                    fila.get::<_, String>(7)?,
+                    fila.get::<_, String>(8)?,
+                    fila.get::<_, String>(9)?,
+                ))
+            })
+            .map_err(|e| ErrorRepositorio(format!("Error leyendo pendientes aplicables: {e}")))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ErrorRepositorio(format!("Error extrayendo pendientes aplicables: {e}")))?;
+        drop(consulta_pend);
+
+        for (id_ev_servidor, id_cuenta, moneda_cuenta, g_id, nom_g, gasto_id, concepto, monto_str, mon_parte, fecha_str) in pendientes_candidatas {
+            let ya_aplicado: bool = tx
+                .query_row(
+                    "SELECT 1 FROM local_eventos_servidor_aplicados WHERE id_evento_servidor = ?1",
+                    params![id_ev_servidor],
+                    |_| Ok(true),
+                )
+                .optional()
+                .map_err(|e| ErrorRepositorio(format!("Error verificando evento aplicado: {e}")))?
+                .unwrap_or(false);
+            if ya_aplicado {
+                tx.execute(
+                    "DELETE FROM local_partes_pendientes WHERE id_evento_servidor = ?1",
+                    params![id_ev_servidor],
+                )
+                .map_err(|e| ErrorRepositorio(format!("Error limpiando pendiente ya aplicada: {e}")))?;
+                continue;
+            }
+
+            let monto_dec = Decimal::from_str(&monto_str)
+                .map_err(|e| ErrorRepositorio(format!("Error convirtiendo monto pendiente: {e}")))?;
+            let cod_moneda_parte = CodigoMoneda::parse(&mon_parte)
+                .map_err(|e| ErrorRepositorio(format!("Moneda pendiente inválida: {e:?}")))?;
+            let cod_moneda_cuenta = CodigoMoneda::parse(&moneda_cuenta)
+                .map_err(|e| ErrorRepositorio(format!("Moneda cuenta inválida: {e:?}")))?;
+            let decimales_cuenta = catalogo
+                .decimales(&cod_moneda_cuenta)
+                .unwrap_or_else(|_| cod_moneda_cuenta.decimales());
+            let fecha_utc = parsear_instante_utc(&fecha_str)?;
+
+            if let Ok(monto_convertido) = convertir_monto_tasa_directa(
+                &Monto::new(monto_dec, cod_moneda_parte),
+                cod_moneda_cuenta,
+                fecha_utc.date_naive(),
+                &historial,
+                decimales_cuenta,
+            ) {
+                aplicar_gasto_grupo_en_tx(
+                    &tx,
+                    &id_ev_servidor,
+                    &id_cuenta,
+                    &g_id,
+                    &nom_g,
+                    &gasto_id,
+                    &concepto,
+                    monto_convertido,
+                    fecha_utc,
+                    momento_actual,
+                    &momento_texto,
+                    dispositivo,
+                )?;
+                eventos_aplicados += 1;
+            }
         }
 
         // Actualizar el cursor dentro de la MISMA transacción atómica (INV-14)
@@ -1248,7 +1423,7 @@ mod tests {
 
         // 4. Usuario elige cuenta personal para el grupo -> se aplica automáticamente la parte pendiente
         let aplicadas = repo
-            .asignar_cuenta_grupo("grupo-viaje", "cuenta-efectivo-usd", "USD", instante(2026, 10, 7, 20, 5, 0), "disp-1")
+            .asignar_cuenta_grupo("grupo-viaje", "cuenta-efectivo-usd", "USD", "USD", instante(2026, 10, 7, 20, 5, 0), "disp-1")
             .unwrap();
         assert_eq!(aplicadas, 1);
 
@@ -1498,5 +1673,152 @@ mod tests {
         }
 
         std::fs::remove_file(&ruta).unwrap();
+    }
+
+    #[test]
+    fn asignar_cuenta_distinta_moneda_con_tasa_directa_convierte_y_proyecta_saldo() {
+        use crate::aplicacion::obtener_detalle_cuenta::obtener_detalle_cuenta;
+        use crate::aplicacion::puertos::RepositorioLibro;
+        use crate::dominio::cuenta::TipoCuenta;
+        use crate::dominio::evento::{DatosCuentaCreada, DatosTasaRegistrada};
+        use crate::dominio::tasa_cambio::ParMonedas;
+
+        let mut repo = RepositorioLibroSqlite::abrir(":memory:").unwrap();
+
+        // Crear cuenta en VES con 1000.00 Bs.
+        repo.guardar(EventoLibro::nuevo_cuenta_creada(
+            "evt-cta-ves",
+            instante(2026, 10, 1, 10, 0, 0),
+            "disp-1",
+            DatosCuentaCreada {
+                id_cuenta: "cta-ves".into(),
+                nombre: "Banco VES".into(),
+                tipo: TipoCuenta::Banco,
+                moneda: CodigoMoneda::VES,
+                saldo_inicial: Monto::new(Decimal::new(100000, 2), CodigoMoneda::VES),
+            },
+        ))
+        .unwrap();
+
+        // Llega gasto en USD antes de asignar cuenta -> queda pendiente
+        let ev_gasto_1 = EventoServidorRecibido {
+            id: "ev-srv-usd-1".into(),
+            posicion: 1,
+            usuario_id: "user-1".into(),
+            grupo_id: "grp-usd".into(),
+            nombre_grupo: "Grupo USD".into(),
+            gasto_id: "g-1".into(),
+            concepto: "Almuerzo".into(),
+            fecha: "2026-10-08T14:00:00Z".into(),
+            moneda: "USD".into(),
+            monto_parte: Decimal::new(1000, 2), // 10.00 USD
+            incluye_redondeo: false,
+        };
+        let ev_gasto_historico = EventoServidorRecibido {
+            id: "ev-srv-usd-0".into(),
+            posicion: 2,
+            usuario_id: "user-1".into(),
+            grupo_id: "grp-usd".into(),
+            nombre_grupo: "Grupo USD".into(),
+            gasto_id: "g-0".into(),
+            concepto: "Café previo".into(),
+            fecha: "2026-10-02T10:00:00Z".into(),
+            moneda: "USD".into(),
+            monto_parte: Decimal::new(500, 2), // 5.00 USD
+            incluye_redondeo: false,
+        };
+
+        repo.aplicar_lote_cambios(
+            &[ev_gasto_1, ev_gasto_historico],
+            2,
+            instante(2026, 10, 8, 15, 0, 0),
+            "disp-1",
+        )
+        .unwrap();
+        assert_eq!(repo.listar_partes_pendientes().unwrap().len(), 2);
+
+        // Registrar solo tasa inversa VES -> USD el 2026-10-05: debe rechazar asignar cuenta VES
+        repo.guardar(EventoLibro::nuevo_tasa_registrada(
+            "evt-tasa-inv",
+            instante(2026, 10, 5, 8, 0, 0),
+            "disp-1",
+            DatosTasaRegistrada {
+                par_monedas: ParMonedas::nuevo(CodigoMoneda::VES, CodigoMoneda::USD).unwrap(),
+                valor: Decimal::new(2, 2),
+                fecha: fecha(2026, 10, 5),
+                fuente: "Inversa".into(),
+            },
+        ))
+        .unwrap();
+
+        let err_inversa = repo
+            .asignar_cuenta_grupo(
+                "grp-usd",
+                "cta-ves",
+                "VES",
+                "USD",
+                instante(2026, 10, 8, 16, 0, 0),
+                "disp-1",
+            )
+            .unwrap_err();
+        assert!(err_inversa.0.contains("tasa directa"));
+
+        // Registrar tasa directa USD -> VES = 50.00 vigente el 2026-10-05
+        repo.guardar(EventoLibro::nuevo_tasa_registrada(
+            "evt-tasa-dir",
+            instante(2026, 10, 5, 9, 0, 0),
+            "disp-1",
+            DatosTasaRegistrada {
+                par_monedas: ParMonedas::nuevo(CodigoMoneda::USD, CodigoMoneda::VES).unwrap(),
+                valor: Decimal::new(5000, 2), // 50.00
+                fecha: fecha(2026, 10, 5),
+                fuente: "BCV".into(),
+            },
+        ))
+        .unwrap();
+
+        // Asignar cuenta VES al grupo USD: aplica ev-srv-usd-1 (2026-10-08 -> 500.00 VES) y deja pendiente ev-srv-usd-0 (2026-10-02, sin tasa a esa fecha)
+        let aplicadas = repo
+            .asignar_cuenta_grupo(
+                "grp-usd",
+                "cta-ves",
+                "VES",
+                "USD",
+                instante(2026, 10, 8, 16, 5, 0),
+                "disp-1",
+            )
+            .unwrap();
+        assert_eq!(aplicadas, 1);
+
+        let pendientes = repo.listar_partes_pendientes().unwrap();
+        assert_eq!(pendientes.len(), 1);
+        assert_eq!(pendientes[0].id_evento_servidor, "ev-srv-usd-0");
+
+        let detalle_1 = obtener_detalle_cuenta(&repo, "cta-ves").unwrap();
+        assert_eq!(detalle_1.saldo_actual.cantidad, Decimal::new(50000, 2)); // 1000 - 500 = 500 VES
+        assert_eq!(detalle_1.saldo_actual.moneda, CodigoMoneda::VES);
+
+        // Registrar tasa histórica USD -> VES = 40.00 el 2026-10-01 y sincronizar: aplica el pendiente (5 * 40 = 200 VES)
+        repo.guardar(EventoLibro::nuevo_tasa_registrada(
+            "evt-tasa-hist",
+            instante(2026, 10, 8, 17, 0, 0),
+            "disp-1",
+            DatosTasaRegistrada {
+                par_monedas: ParMonedas::nuevo(CodigoMoneda::USD, CodigoMoneda::VES).unwrap(),
+                valor: Decimal::new(4000, 2), // 40.00
+                fecha: fecha(2026, 10, 1),
+                fuente: "BCV-Hist".into(),
+            },
+        ))
+        .unwrap();
+
+        let res_sync = repo
+            .aplicar_lote_cambios(&[], 2, instante(2026, 10, 8, 17, 5, 0), "disp-1")
+            .unwrap();
+        assert_eq!(res_sync.eventos_aplicados, 1);
+        assert_eq!(repo.listar_partes_pendientes().unwrap().len(), 0);
+
+        let detalle_2 = obtener_detalle_cuenta(&repo, "cta-ves").unwrap();
+        assert_eq!(detalle_2.saldo_actual.cantidad, Decimal::new(30000, 2)); // 500 - 200 = 300 VES
     }
 }

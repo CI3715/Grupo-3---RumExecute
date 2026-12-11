@@ -1,6 +1,8 @@
 import { invoke } from "./tauriInvoke";
 import { formatearMontoConSigno } from "../utils/formato";
 import { obtenerUrlBaseApi } from "./configApi";
+import { MONEDAS_FABRICA, obtenerFechaHoyISO } from "./tasasService";
+import { MonedaItem, TasaCambioItem } from "../types/tasas";
 
 const BACKEND_URL = obtenerUrlBaseApi();
 const STORAGE_KEY_TOKEN = "cuentas_claras_session_token";
@@ -142,6 +144,102 @@ function leerCuentasPorGrupoLocal(): Record<string, CuentaPorGrupo> {
   }
 }
 
+function obtenerTasasLocalesSync(): TasaCambioItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw =
+      localStorage.getItem("cuentas_claras_tasas_cambio") ||
+      localStorage.getItem("cuentas_claras_tasas_v2_sin_sesion");
+    const lista = raw ? JSON.parse(raw) : [];
+    return Array.isArray(lista) ? lista.filter((t: TasaCambioItem) => !t?.eliminada) : [];
+  } catch {
+    return [];
+  }
+}
+
+function obtenerDecimalesMonedaLocal(codigo: string): number {
+  const cod = codigo.trim().toUpperCase();
+  const fabrica = MONEDAS_FABRICA.find((m) => m.codigo === cod);
+  if (fabrica) return fabrica.decimales;
+  if (typeof window !== "undefined") {
+    try {
+      const raw =
+        localStorage.getItem("cuentas_claras_monedas_propias") ||
+        localStorage.getItem("cuentas_claras_monedas_v2_sin_sesion");
+      if (raw) {
+        const personalizadas: MonedaItem[] = JSON.parse(raw);
+        const encontrada = personalizadas.find((m) => m.codigo?.toUpperCase() === cod);
+        if (encontrada && typeof encontrada.decimales === "number") {
+          return encontrada.decimales;
+        }
+      }
+    } catch {}
+  }
+  return 2;
+}
+
+function buscarTasaDirectaVigenteWeb(
+  origen: string,
+  destino: string,
+  fechaISO: string
+): TasaCambioItem | null {
+  const orig = origen.trim().toUpperCase();
+  const dest = destino.trim().toUpperCase();
+  if (!orig || !dest || orig === dest) return null;
+
+  let mejor: TasaCambioItem | null = null;
+  for (const t of obtenerTasasLocalesSync()) {
+    if (
+      String(t.origen || "").trim().toUpperCase() === orig &&
+      String(t.destino || "").trim().toUpperCase() === dest &&
+      String(t.fecha_vigencia || "") <= fechaISO
+    ) {
+      if (!mejor || String(t.fecha_vigencia) >= String(mejor.fecha_vigencia)) {
+        mejor = t;
+      }
+    }
+  }
+  return mejor;
+}
+
+function convertirMontoDirectoWeb(
+  monto: number,
+  origen: string,
+  destino: string,
+  fechaISO: string
+): number | null {
+  const orig = origen.trim().toUpperCase();
+  const dest = destino.trim().toUpperCase();
+  if (orig === dest) return monto;
+
+  const tasa = buscarTasaDirectaVigenteWeb(orig, dest, fechaISO);
+  if (!tasa || typeof tasa.valor !== "number" || tasa.valor <= 0) {
+    return null;
+  }
+
+  const decimales = obtenerDecimalesMonedaLocal(dest);
+  const factor = Math.pow(10, decimales);
+  const convertido = Math.round((monto * tasa.valor + Number.EPSILON) * factor) / factor;
+  return convertido > 0 ? convertido : null;
+}
+
+function leerMonedaCuentaLibroLocalWeb(cuentaId: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const rawLibro =
+      localStorage.getItem(STORAGE_KEY_LIBRO_LOCAL) ||
+      localStorage.getItem("cuentas_claras_libro_v2_sin_sesion");
+    if (!rawLibro) return null;
+    const libro = JSON.parse(rawLibro);
+    const cuenta = Array.isArray(libro?.cuentas)
+      ? libro.cuentas.find((c: any) => c.id === cuentaId)
+      : null;
+    return cuenta?.moneda ? String(cuenta.moneda).trim().toUpperCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 function guardarCuentasPorGrupoLocal(mapa: Record<string, CuentaPorGrupo>): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(keyCuentasPorGrupo(), JSON.stringify(mapa));
@@ -251,8 +349,8 @@ function aplicarPartesEnLibroLocalWeb(
     fecha: string;
   }>,
   nuevoCursorOpcional?: number
-): number {
-  if (typeof window === "undefined") return 0;
+): { aplicados: number; idsAplicados: Set<string> } {
+  if (typeof window === "undefined") return { aplicados: 0, idsAplicados: new Set() };
 
   const eventosAplicados = leerEventosAplicadosLocal();
   const rawLibro =
@@ -274,32 +372,47 @@ function aplicarPartesEnLibroLocalWeb(
   }
 
   let aplicadosCount = 0;
+  const idsAplicados = new Set<string>();
 
   for (const p of partes) {
     // INV-13 / INV-15: Si el id_evento_servidor ya fue aplicado antes, no hace nada
     if (eventosAplicados[p.id_evento_servidor]) {
+      idsAplicados.add(p.id_evento_servidor);
       continue;
     }
 
-    // Verificar que la cuenta exista en el libro local y coincida la moneda (INV-18)
+    // Buscar cuenta en el libro local y convertir con tasa directa si su moneda difiere
     const cuenta = Array.isArray(libro.cuentas)
-      ? libro.cuentas.find((c: any) => c.id === p.cuenta_id && c.moneda === p.moneda)
+      ? libro.cuentas.find((c: any) => c.id === p.cuenta_id)
       : null;
 
     if (!cuenta) {
       continue;
     }
 
-    const movId = `mov-grp-${p.id_evento_servidor}`;
     const fechaCorta = (p.fecha || new Date().toISOString()).split("T")[0];
+    const monedaCuenta = String(cuenta.moneda).trim().toUpperCase();
+    const monedaParte = String(p.moneda).trim().toUpperCase();
+    const montoConvertido = convertirMontoDirectoWeb(
+      p.monto_num,
+      monedaParte,
+      monedaCuenta,
+      fechaCorta
+    );
+
+    if (montoConvertido === null) {
+      continue;
+    }
+
+    const movId = `mov-grp-${p.id_evento_servidor}`;
     const conceptoCompuesto = `${p.nombre_grupo.trim()} · ${p.concepto.trim()}`;
 
     const nuevoMovimiento = {
       id: movId,
       id_cuenta: p.cuenta_id,
       tipo: "gasto" as const,
-      monto_num: p.monto_num,
-      monto_formateado: formatearMontoConSigno(p.monto_num, p.moneda, "gasto"),
+      monto_num: montoConvertido,
+      monto_formateado: formatearMontoConSigno(montoConvertido, monedaCuenta, "gasto"),
       fecha: fechaCorta,
       categoria: "Gasto de grupo",
       nota: conceptoCompuesto,
@@ -317,6 +430,7 @@ function aplicarPartesEnLibroLocalWeb(
     }
 
     eventosAplicados[p.id_evento_servidor] = movId;
+    idsAplicados.add(p.id_evento_servidor);
     aplicadosCount += 1;
   }
 
@@ -330,7 +444,7 @@ function aplicarPartesEnLibroLocalWeb(
   // Notificar al hook useCuentas para que refresque en vivo las cuentas y saldos
   window.dispatchEvent(new CustomEvent("cuentas-claras:libro-actualizado"));
 
-  return aplicadosCount;
+  return { aplicados: aplicadosCount, idsAplicados };
 }
 
 // ============================================================================
@@ -363,9 +477,18 @@ export async function elegirCuentaGrupo(
   grupoId: string,
   cuentaId: string,
   monedaGrupo: string,
-  generacionLibro?: number
+  generacionLibro?: number,
+  monedaCuenta?: string
 ): Promise<ResultadoElegirCuenta> {
   const ahora = new Date().toISOString();
+  const monGrupoNorm = monedaGrupo.trim().toUpperCase();
+  const monCuentaNorm = (
+    monedaCuenta ||
+    leerMonedaCuentaLibroLocalWeb(cuentaId) ||
+    monGrupoNorm
+  )
+    .trim()
+    .toUpperCase();
 
   if (enTauri()) {
     if (generacionLibro === undefined) {
@@ -377,30 +500,41 @@ export async function elegirCuentaGrupo(
       {
         grupoId,
         cuentaId,
-        moneda: monedaGrupo,
+        monedaCuenta: monCuentaNorm,
+        monedaGrupo: monGrupoNorm,
         generacionLibro,
       }
     );
   }
 
-  // Guardar elección en el dispositivo (INV-16 / INV-18)
+  if (monCuentaNorm !== monGrupoNorm) {
+    const hoyISO = obtenerFechaHoyISO();
+    const tasa = buscarTasaDirectaVigenteWeb(monGrupoNorm, monCuentaNorm, hoyISO);
+    if (!tasa) {
+      throw new Error(
+        `No existe una tasa directa vigente de ${monGrupoNorm} a ${monCuentaNorm} para asociar esta cuenta al grupo.`
+      );
+    }
+  }
+
+  // Guardar elección en el dispositivo con la moneda real de la cuenta
   const mapa = leerCuentasPorGrupoLocal();
   mapa[grupoId] = {
     grupo_id: grupoId,
     cuenta_id_personal: cuentaId,
-    moneda: monedaGrupo,
+    moneda: monCuentaNorm,
     actualizado_en: ahora,
   };
   guardarCuentasPorGrupoLocal(mapa);
 
-  // Si había partes pendientes de aplicar para este grupo, aplicarlas inmediatamente (Sección 2.2)
+  // Si había partes pendientes de aplicar para este grupo, intentar aplicarlas con tasa vigente a la fecha de cada gasto
   const pendientes = leerPartesPendientesLocal();
-  const delGrupo = pendientes.filter((p) => p.grupo_id === grupoId && p.moneda === monedaGrupo);
-  const restantes = pendientes.filter((p) => !(p.grupo_id === grupoId && p.moneda === monedaGrupo));
+  const delGrupo = pendientes.filter((p) => p.grupo_id === grupoId);
+  let restantes = pendientes;
 
   let partesAplicadas = 0;
   if (delGrupo.length > 0) {
-    partesAplicadas = aplicarPartesEnLibroLocalWeb(
+    const resultadoAplicacion = aplicarPartesEnLibroLocalWeb(
       delGrupo.map((p) => ({
         id_evento_servidor: p.id_evento_servidor,
         cuenta_id: cuentaId,
@@ -410,6 +544,10 @@ export async function elegirCuentaGrupo(
         moneda: p.moneda,
         fecha: p.fecha,
       }))
+    );
+    partesAplicadas = resultadoAplicacion.aplicados;
+    restantes = pendientes.filter(
+      (p) => !(p.grupo_id === grupoId && resultadoAplicacion.idsAplicados.has(p.id_evento_servidor))
     );
     guardarPartesPendientesLocal(restantes);
   }
@@ -769,8 +907,13 @@ export async function sincronizarCambios(
 
       const asignacion = cuentasPorGrupo[ev.grupo_id];
       const montoNum = parseFloat(String(ev.monto_parte).replace(",", ".")) || 0;
+      const fechaCorta = (ev.fecha || new Date().toISOString()).split("T")[0];
+      const puedeConvertir =
+        asignacion &&
+        asignacion.cuenta_id_personal &&
+        convertirMontoDirectoWeb(montoNum, ev.moneda, asignacion.moneda, fechaCorta) !== null;
 
-      if (asignacion && asignacion.cuenta_id_personal && asignacion.moneda === ev.moneda) {
+      if (puedeConvertir) {
         partesParaAplicar.push({
           id_evento_servidor: ev.id,
           cuenta_id: asignacion.cuenta_id_personal,
@@ -781,7 +924,7 @@ export async function sincronizarCambios(
           fecha: ev.fecha,
         });
       } else {
-        // Sección 2.2: Si llega una parte de un grupo sin cuenta elegida, queda en pendientes de aplicar
+        // Si no hay cuenta elegida o falta tasa directa vigente a la fecha del gasto, queda en pendientes
         if (!pendientesActuales.some((p) => p.id_evento_servidor === ev.id)) {
           pendientesActuales.push({
             id: `pend-${ev.id}`,
@@ -801,9 +944,37 @@ export async function sincronizarCambios(
       }
     }
 
-    guardarPartesPendientesLocal(pendientesActuales);
-    const aplicadosLote = aplicarPartesEnLibroLocalWeb(partesParaAplicar, nuevoCursor);
-    totalAplicados += aplicadosLote;
+    // Reintentar pendientes previas que ya tengan cuenta y tasa directa vigente a la fecha del gasto
+    for (const pend of pendientesActuales) {
+      if (partesParaAplicar.some((p) => p.id_evento_servidor === pend.id_evento_servidor)) {
+        continue;
+      }
+      const asignacion = cuentasPorGrupo[pend.grupo_id];
+      const montoNum = parseFloat(String(pend.monto).replace(",", ".")) || 0;
+      const fechaCorta = (pend.fecha || new Date().toISOString()).split("T")[0];
+      if (
+        asignacion &&
+        asignacion.cuenta_id_personal &&
+        convertirMontoDirectoWeb(montoNum, pend.moneda, asignacion.moneda, fechaCorta) !== null
+      ) {
+        partesParaAplicar.push({
+          id_evento_servidor: pend.id_evento_servidor,
+          cuenta_id: asignacion.cuenta_id_personal,
+          nombre_grupo: pend.nombre_grupo,
+          concepto: pend.concepto,
+          monto_num: montoNum,
+          moneda: pend.moneda,
+          fecha: pend.fecha,
+        });
+      }
+    }
+
+    const resultadoLote = aplicarPartesEnLibroLocalWeb(partesParaAplicar, nuevoCursor);
+    const pendientesRestantes = pendientesActuales.filter(
+      (p) => !resultadoLote.idsAplicados.has(p.id_evento_servidor)
+    );
+    guardarPartesPendientesLocal(pendientesRestantes);
+    totalAplicados += resultadoLote.aplicados;
     cursorActual = nuevoCursor;
 
     if (eventos.length === 0) {

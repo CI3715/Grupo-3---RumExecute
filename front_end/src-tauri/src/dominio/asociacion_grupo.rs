@@ -1,8 +1,10 @@
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use super::cuenta::Cuenta;
 use super::errores::ErrorDominio;
 use super::moneda::CodigoMoneda;
+use super::tasa_cambio::HistorialTasas;
 
 /// Asociación local entre un grupo compartido y una cuenta personal.
 ///
@@ -14,11 +16,14 @@ pub struct AsociacionGrupoCuenta {
 }
 
 impl AsociacionGrupoCuenta {
-    /// Crea una asociación validando que ambas monedas coincidan.
+    /// Crea una asociación validando que la moneda de la cuenta coincida con la del grupo
+    /// o que exista una tasa directa vigente `moneda_grupo -> cuenta.moneda`.
     pub fn nueva(
         grupo_id: impl Into<String>,
         moneda_grupo: CodigoMoneda,
         cuenta: &Cuenta,
+        fecha_consulta: NaiveDate,
+        historial: &HistorialTasas,
     ) -> Result<Self, ErrorDominio> {
         let grupo_id = grupo_id.into();
 
@@ -36,7 +41,7 @@ impl AsociacionGrupoCuenta {
             ));
         }
 
-        cuenta.validar_moneda_grupo(moneda_grupo)?;
+        cuenta.validar_compatibilidad_grupo(moneda_grupo, fecha_consulta, historial)?;
 
         Ok(Self {
             grupo_id: grupo_id.trim().to_string(),
@@ -53,11 +58,15 @@ impl AsociacionGrupoCuenta {
         &self,
         moneda_grupo: CodigoMoneda,
         nueva_cuenta: &Cuenta,
+        fecha_consulta: NaiveDate,
+        historial: &HistorialTasas,
     ) -> Result<Self, ErrorDominio> {
         Self::nueva(
             &self.grupo_id,
             moneda_grupo,
             nueva_cuenta,
+            fecha_consulta,
+            historial,
         )
     }
 }
@@ -67,6 +76,14 @@ mod tests {
     use super::*;
     use crate::dominio::cuenta::TipoCuenta;
     use crate::dominio::monto::Monto;
+    use crate::dominio::tasa_cambio::TasaCambio;
+    use chrono::{TimeZone, Utc};
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+
+    fn fecha() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 11, 22).unwrap()
+    }
 
     fn cuenta(id: &str, moneda: CodigoMoneda) -> Cuenta {
         Cuenta::nueva(
@@ -79,14 +96,34 @@ mod tests {
         .unwrap()
     }
 
+    fn historial_con_tasa(origen: CodigoMoneda, destino: CodigoMoneda, valor: &str) -> HistorialTasas {
+        let mut historial = HistorialTasas::nuevo();
+        let ahora = Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).single().unwrap();
+        historial.registrar(
+            TasaCambio::nueva(
+                origen,
+                destino,
+                Decimal::from_str(valor).unwrap(),
+                fecha(),
+                "BCV",
+                ahora,
+            )
+            .unwrap(),
+        );
+        historial
+    }
+
     #[test]
     fn crea_asociacion_valida() {
         let cuenta = cuenta("cta-1", CodigoMoneda::USD);
+        let historial = HistorialTasas::nuevo();
 
         let asociacion = AsociacionGrupoCuenta::nueva(
             "grupo-1",
             CodigoMoneda::USD,
             &cuenta,
+            fecha(),
+            &historial,
         )
         .unwrap();
 
@@ -95,13 +132,16 @@ mod tests {
     }
 
     #[test]
-    fn rechaza_monedas_distintas() {
+    fn rechaza_monedas_distintas_sin_tasa() {
         let cuenta = cuenta("cta-1", CodigoMoneda::EUR);
+        let historial = HistorialTasas::nuevo();
 
         let error = AsociacionGrupoCuenta::nueva(
             "grupo-1",
             CodigoMoneda::USD,
             &cuenta,
+            fecha(),
+            &historial,
         )
         .unwrap_err();
 
@@ -109,13 +149,51 @@ mod tests {
     }
 
     #[test]
+    fn rechaza_monedas_distintas_con_solo_tasa_inversa() {
+        let cuenta = cuenta("cta-1", CodigoMoneda::VES);
+        let historial = historial_con_tasa(CodigoMoneda::VES, CodigoMoneda::USD, "0.02");
+
+        let error = AsociacionGrupoCuenta::nueva(
+            "grupo-1",
+            CodigoMoneda::USD,
+            &cuenta,
+            fecha(),
+            &historial,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.campo, "moneda");
+    }
+
+    #[test]
+    fn acepta_monedas_distintas_con_tasa_directa() {
+        let cuenta = cuenta("cta-ves", CodigoMoneda::VES);
+        let historial = historial_con_tasa(CodigoMoneda::USD, CodigoMoneda::VES, "50.00");
+
+        let asociacion = AsociacionGrupoCuenta::nueva(
+            "grupo-1",
+            CodigoMoneda::USD,
+            &cuenta,
+            fecha(),
+            &historial,
+        )
+        .unwrap();
+
+        assert_eq!(asociacion.grupo_id, "grupo-1");
+        assert_eq!(asociacion.cuenta_id, "cta-ves");
+    }
+
+    #[test]
     fn rechaza_grupo_vacio() {
         let cuenta = cuenta("cta-1", CodigoMoneda::USD);
+        let historial = HistorialTasas::nuevo();
 
         let error = AsociacionGrupoCuenta::nueva(
             "   ",
             CodigoMoneda::USD,
             &cuenta,
+            fecha(),
+            &historial,
         )
         .unwrap_err();
 
@@ -125,17 +203,20 @@ mod tests {
     #[test]
     fn permite_cambiar_cuenta() {
         let cuenta_1 = cuenta("cta-1", CodigoMoneda::USD);
-        let cuenta_2 = cuenta("cta-2", CodigoMoneda::USD);
+        let cuenta_2 = cuenta("cta-2", CodigoMoneda::VES);
+        let historial = historial_con_tasa(CodigoMoneda::USD, CodigoMoneda::VES, "50.00");
 
         let original = AsociacionGrupoCuenta::nueva(
             "grupo-1",
             CodigoMoneda::USD,
             &cuenta_1,
+            fecha(),
+            &historial,
         )
         .unwrap();
 
         let nueva = original
-            .cambiar_cuenta(CodigoMoneda::USD, &cuenta_2)
+            .cambiar_cuenta(CodigoMoneda::USD, &cuenta_2, fecha(), &historial)
             .unwrap();
 
         assert_eq!(original.cuenta_id, "cta-1");
@@ -144,19 +225,22 @@ mod tests {
     }
 
     #[test]
-    fn rechaza_cambiar_a_cuenta_de_otra_moneda() {
+    fn rechaza_cambiar_a_cuenta_de_otra_moneda_sin_tasa() {
         let cuenta_1 = cuenta("cta-1", CodigoMoneda::USD);
         let cuenta_2 = cuenta("cta-2", CodigoMoneda::VES);
+        let historial = HistorialTasas::nuevo();
 
         let asociacion = AsociacionGrupoCuenta::nueva(
             "grupo-1",
             CodigoMoneda::USD,
             &cuenta_1,
+            fecha(),
+            &historial,
         )
         .unwrap();
 
         let error = asociacion
-            .cambiar_cuenta(CodigoMoneda::USD, &cuenta_2)
+            .cambiar_cuenta(CodigoMoneda::USD, &cuenta_2, fecha(), &historial)
             .unwrap_err();
 
         assert_eq!(error.campo, "moneda");
@@ -166,11 +250,14 @@ mod tests {
     #[test]
     fn serializa_y_deserializa_asociacion() {
         let cuenta = cuenta("cta-1", CodigoMoneda::USD);
+        let historial = HistorialTasas::nuevo();
 
         let asociacion = AsociacionGrupoCuenta::nueva(
             "grupo-1",
             CodigoMoneda::USD,
             &cuenta,
+            fecha(),
+            &historial,
         )
         .unwrap();
 
