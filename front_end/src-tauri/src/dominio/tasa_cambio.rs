@@ -126,30 +126,6 @@ impl HistorialTasas {
         mejor_tasa
     }
 
-    /// Busca estrictamente una tasa directa (`origen -> destino`) vigente en `fecha_consulta`.
-    pub fn obtener_tasa_directa_vigente<'a>(
-        &'a self,
-        origen: CodigoMoneda,
-        destino: CodigoMoneda,
-        fecha_consulta: NaiveDate,
-    ) -> Option<&'a TasaCambio> {
-        let mut mejor_tasa: Option<&TasaCambio> = None;
-        let mut mejor_fecha: Option<NaiveDate> = None;
-
-        for tasa in &self.tasas {
-            if tasa.par.origen == origen
-                && tasa.par.destino == destino
-                && tasa.fecha <= fecha_consulta
-                && mejor_fecha.is_none_or(|fecha| tasa.fecha >= fecha)
-            {
-                mejor_fecha = Some(tasa.fecha);
-                mejor_tasa = Some(tasa);
-            }
-        }
-
-        mejor_tasa
-    }
-
     pub fn eliminar_tasa(&mut self, par: ParMonedas, fecha: NaiveDate, fuente: &str) -> bool {
         let len_inicial = self.tasas.len();
         self.tasas
@@ -434,68 +410,5 @@ mod tests {
         let eliminada = historial.eliminar_tasa(par, fecha(2026, 10, 28), "ErrorHumano");
         assert!(eliminada);
         assert_eq!(historial.tasas.len(), 0);
-    }
-
-    #[test]
-    fn test_obtener_tasa_directa_vigente_ignora_inversa_y_futuras() {
-        let mut historial = HistorialTasas::nuevo();
-
-        // Solo registramos VES -> USD (inversa para USD -> VES)
-        let tasa_inversa = TasaCambio::nueva(
-            CodigoMoneda::VES,
-            CodigoMoneda::USD,
-            Decimal::from_str("0.02").unwrap(),
-            fecha(2026, 10, 25),
-            "Inversa",
-            instante_actual(),
-        )
-        .unwrap();
-        historial.registrar(tasa_inversa);
-
-        assert!(
-            historial
-                .obtener_tasa_directa_vigente(CodigoMoneda::USD, CodigoMoneda::VES, fecha(2026, 10, 29))
-                .is_none(),
-            "No debe aceptar una tasa inversa como tasa directa"
-        );
-
-        // Registramos dos tasas directas USD -> VES en la misma fecha y una futura
-        let tasa_manana = TasaCambio::nueva(
-            CodigoMoneda::USD,
-            CodigoMoneda::VES,
-            Decimal::from_str("50.0").unwrap(),
-            fecha(2026, 10, 26),
-            "BCV_Manana",
-            instante_actual(),
-        )
-        .unwrap();
-        let tasa_tarde = TasaCambio::nueva(
-            CodigoMoneda::USD,
-            CodigoMoneda::VES,
-            Decimal::from_str("52.5").unwrap(),
-            fecha(2026, 10, 26),
-            "BCV_Tarde",
-            instante_actual(),
-        )
-        .unwrap();
-        let tasa_futura = TasaCambio::nueva(
-            CodigoMoneda::USD,
-            CodigoMoneda::VES,
-            Decimal::from_str("60.0").unwrap(),
-            fecha(2026, 10, 30),
-            "BCV_Futura",
-            instante_actual(),
-        )
-        .unwrap();
-
-        historial.registrar(tasa_manana);
-        historial.registrar(tasa_tarde);
-        historial.registrar(tasa_futura);
-
-        let vigente = historial
-            .obtener_tasa_directa_vigente(CodigoMoneda::USD, CodigoMoneda::VES, fecha(2026, 10, 28))
-            .unwrap();
-        assert_eq!(vigente.fuente, "BCV_Tarde");
-        assert_eq!(vigente.valor, Decimal::from_str("52.5").unwrap());
     }
 }
